@@ -2,4 +2,3 @@
 .workers/
 .DS_Store
 *.log
-Cargo.lock
