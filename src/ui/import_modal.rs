@@ -24,8 +24,8 @@ impl MainWindow {
             .gap_4()
             .w(px(640.0))
             .p_6()
-            .rounded_xl()
-            .bg(c(BG_MAIN))
+            .rounded(px(18.0))
+            .bg(c(BG_CARD))
             .border_1()
             .border_color(c(BORDER_STRONG))
             .shadow_lg()
@@ -33,7 +33,7 @@ impl MainWindow {
                 div()
                     .flex()
                     .flex_col()
-                    .gap_1p5()
+                    .gap_2()
                     .child(
                         div()
                             .text_xl()
@@ -59,12 +59,12 @@ impl MainWindow {
             panel = panel.child(
                 div()
                     .w_full()
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
+                    .px_3p5()
+                    .py_2p5()
+                    .rounded(px(10.0))
                     .bg(c(RED_SOFT))
                     .border_1()
-                    .border_color(c(0xF5C2C2))
+                    .border_color(c(RED_BORDER))
                     .text_sm()
                     .text_color(c(RED))
                     .child(err.clone()),
@@ -96,16 +96,11 @@ impl MainWindow {
                 .harness
                 .map(|h| h.display_name().to_string())
                 .unwrap_or_else(|| "通用".to_string());
-            let mut item = div()
+            let mut item = inset_box()
                 .flex()
                 .flex_col()
                 .gap_2()
-                .w_full()
                 .p_4()
-                .rounded_lg()
-                .bg(c(BG_SUBTLE))
-                .border_1()
-                .border_color(c(BORDER))
                 .child(
                     div()
                         .flex()
@@ -119,7 +114,7 @@ impl MainWindow {
                                 .text_color(c(TEXT_PRIMARY))
                                 .child(draft.name.clone()),
                         )
-                        .child(badge(target, TEXT_SECONDARY, 0xFFFFFF)),
+                        .child(badge(target, ACCENT, ACCENT_SOFT)),
                 )
                 .child(
                     div()
@@ -145,7 +140,7 @@ impl MainWindow {
                         .child("该配置不包含 Key"),
                 );
             } else {
-                let mut keys_box = div().flex().flex_col().gap_1();
+                let mut keys_box = div().flex().flex_col().gap_1p5();
                 for key in &draft.keys {
                     keys_box = keys_box.child(
                         div()
@@ -155,8 +150,8 @@ impl MainWindow {
                             .gap_2()
                             .px_3()
                             .py_1p5()
-                            .rounded_md()
-                            .bg(c(BG_MAIN))
+                            .rounded(px(8.0))
+                            .bg(c(BG_CARD))
                             .border_1()
                             .border_color(c(BORDER))
                             .child(
@@ -179,7 +174,7 @@ impl MainWindow {
         }
         panel = panel.child(list);
 
-        // Merge mode selector
+        // Merge mode selector (connected segmented pills)
         let modes = [
             (ImportMergeMode::MergeKeys, "合并 Key（推荐）"),
             (ImportMergeMode::CreateNew, "新建副本"),
@@ -191,20 +186,37 @@ impl MainWindow {
             .gap_2()
             .w_full()
             .child(section_label("冲突处理方式"));
-        let mut mode_buttons = div().flex().items_center().gap_2().flex_wrap();
+        let mut mode_buttons = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .p_1()
+            .rounded_full()
+            .bg(c(BG_INSET))
+            .border_1()
+            .border_color(c(BORDER))
+            .flex_wrap();
         for (idx, (mode, label)) in modes.into_iter().enumerate() {
             let active = merge_mode == mode;
             let btn = div()
                 .id(("merge-mode", idx))
                 .px_3()
                 .py_1p5()
-                .rounded_md()
-                .bg(if active { c(ACCENT_SOFT) } else { c(BG_MAIN) })
+                .rounded_full()
+                .bg(if active {
+                    c(ACCENT_SOFT)
+                } else {
+                    rgba(0x00000000)
+                })
                 .border_1()
-                .border_color(if active { c(ACCENT) } else { c(BORDER_STRONG) })
+                .border_color(if active {
+                    c(ACCENT_BORDER)
+                } else {
+                    rgba(0x00000000)
+                })
                 .text_xs()
                 .font_weight(if active {
-                    FontWeight::MEDIUM
+                    FontWeight::SEMIBOLD
                 } else {
                     FontWeight::NORMAL
                 })
@@ -214,7 +226,13 @@ impl MainWindow {
                     c(TEXT_SECONDARY)
                 })
                 .cursor_pointer()
-                .hover(|s| s.border_color(c(ACCENT)))
+                .hover(|s| {
+                    if active {
+                        s.bg(c(ACCENT_SOFT_HOVER))
+                    } else {
+                        s.bg(c(BG_HOVER)).text_color(c(TEXT_PRIMARY))
+                    }
+                })
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.set_merge_mode(mode);
@@ -233,7 +251,7 @@ impl MainWindow {
                 .justify_end()
                 .gap_2()
                 .w_full()
-                .pt_2()
+                .pt_3()
                 .border_t_1()
                 .border_color(c(BORDER))
                 .child(
@@ -262,7 +280,7 @@ impl MainWindow {
             .flex()
             .items_center()
             .justify_center()
-            .bg(rgba(0x0F172A44))
+            .bg(rgba(0x06080BB8))
             .child(panel)
     }
 }

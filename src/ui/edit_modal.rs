@@ -27,10 +27,10 @@ impl MainWindow {
             .flex()
             .flex_col()
             .gap_4()
-            .w(px(540.0))
+            .w(px(550.0))
             .p_6()
-            .rounded_xl()
-            .bg(c(BG_MAIN))
+            .rounded(px(18.0))
+            .bg(c(BG_CARD))
             .border_1()
             .border_color(c(BORDER_STRONG))
             .shadow_lg()
@@ -44,7 +44,11 @@ impl MainWindow {
                             .text_lg()
                             .font_weight(FontWeight::BOLD)
                             .text_color(c(TEXT_PRIMARY))
-                            .child(if is_create { "添加渠道配置" } else { "编辑渠道配置" }),
+                            .child(if is_create {
+                                "添加渠道配置"
+                            } else {
+                                "编辑渠道配置"
+                            }),
                     )
                     .child(
                         div()
@@ -58,12 +62,12 @@ impl MainWindow {
             panel = panel.child(
                 div()
                     .w_full()
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
+                    .px_3p5()
+                    .py_2p5()
+                    .rounded(px(10.0))
                     .bg(c(RED_SOFT))
                     .border_1()
-                    .border_color(c(0xF5C2C2))
+                    .border_color(c(RED_BORDER))
                     .text_xs()
                     .text_color(c(RED))
                     .child(err),
@@ -75,9 +79,9 @@ impl MainWindow {
         let model_actions = div()
             .flex()
             .items_center()
-            .gap_1()
+            .gap_1p5()
             .child(
-                subtle_button(
+                accent_pill_button(
                     "edit-model-fetch",
                     if fetching_models {
                         "获取中…"
@@ -85,26 +89,29 @@ impl MainWindow {
                         "获取模型列表"
                     },
                 )
+                .h(px(24.0))
+                .px_2p5()
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.fetch_edit_models(cx);
                     cx.notify();
                 })),
             )
             .child(
-                subtle_button("edit-model-clear", "清空").on_click(cx.listener(
-                    move |_this, _, window, cx| {
+                subtle_button("edit-model-clear", "清空")
+                    .h(px(24.0))
+                    .px_2p5()
+                    .on_click(cx.listener(move |_this, _, window, cx| {
                         model_input_for_clear.update(cx, |inp, cx| {
                             inp.set_text("", window, cx);
                             inp.focus(window, cx);
                         });
-                    },
-                )),
+                    })),
             );
 
         let model_box_row = div()
             .flex()
             .items_center()
-            .gap_1p5()
+            .gap_2()
             .w_full()
             .child(
                 div()
@@ -126,17 +133,21 @@ impl MainWindow {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .w(px(34.0))
-                    .h(px(34.0))
+                    .w(px(36.0))
+                    .h(px(36.0))
                     .flex_shrink_0()
-                    .rounded(px(6.0))
-                    .bg(c(BG_MAIN))
+                    .rounded(px(10.0))
+                    .bg(c(BG_INSET))
                     .border_1()
-                    .border_color(c(BORDER_STRONG))
+                    .border_color(c(BORDER))
                     .text_xs()
                     .text_color(c(TEXT_SECONDARY))
                     .cursor_pointer()
-                    .hover(|s| s.bg(c(BG_SUBTLE)).text_color(c(TEXT_PRIMARY)))
+                    .hover(|s| {
+                        s.bg(c(BG_HOVER))
+                            .border_color(c(BORDER_STRONG))
+                            .text_color(c(TEXT_PRIMARY))
+                    })
                     .child(if fetching_models {
                         "…"
                     } else if dropdown_open {
@@ -180,7 +191,6 @@ impl MainWindow {
                     .iter()
                     .filter(|m| m.to_lowercase().contains(&query))
                     .collect();
-                // If user already picked an exact match, still show all models so they can switch easily
                 if matched.len() == 1 && matched[0].to_lowercase() == query {
                     fetched_models.iter().collect()
                 } else {
@@ -195,9 +205,9 @@ impl MainWindow {
                 .w_full()
                 .max_h(px(180.0))
                 .overflow_y_scroll()
-                .p_1()
-                .rounded_md()
-                .bg(c(BG_MAIN))
+                .p_1p5()
+                .rounded(px(12.0))
+                .bg(c(BG_INSET))
                 .border_1()
                 .border_color(c(BORDER_STRONG))
                 .shadow_md();
@@ -222,21 +232,27 @@ impl MainWindow {
                             .items_center()
                             .justify_between()
                             .w_full()
-                            .px_2p5()
+                            .px_3()
                             .py_1p5()
-                            .rounded(px(5.0))
+                            .rounded(px(8.0))
                             .bg(if is_active {
                                 c(ACCENT_SOFT)
                             } else {
                                 rgba(0x00000000)
                             })
                             .cursor_pointer()
-                            .hover(|s| s.bg(c(BG_HOVER)))
+                            .hover(|s| {
+                                s.bg(if is_active {
+                                    c(ACCENT_SOFT_HOVER)
+                                } else {
+                                    c(BG_HOVER)
+                                })
+                            })
                             .child(
                                 div()
                                     .text_xs()
                                     .font_weight(if is_active {
-                                        FontWeight::MEDIUM
+                                        FontWeight::SEMIBOLD
                                     } else {
                                         FontWeight::NORMAL
                                     })
@@ -262,28 +278,45 @@ impl MainWindow {
             model_section = model_section.child(dropdown);
         }
 
-        // Harness target selector
+        // Harness target selector (connected segmented pills)
         let harness_choices: [(Option<HarnessId>, &str); 4] = [
             (None, "通用"),
             (Some(HarnessId::ClaudeCode), "Claude Code"),
             (Some(HarnessId::CodexCli), "Codex CLI"),
             (Some(HarnessId::CodexDesktop), "Codex App"),
         ];
-        let mut harness_pills = div().flex().items_center().gap_1p5().flex_wrap();
+        let mut harness_pills = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .p_1()
+            .rounded_full()
+            .bg(c(BG_INSET))
+            .border_1()
+            .border_color(c(BORDER))
+            .flex_wrap();
         for (idx, (choice, label)) in harness_choices.into_iter().enumerate() {
             let active = selected_harness == choice;
             harness_pills = harness_pills.child(
                 div()
                     .id(("edit-harness-opt", idx))
-                    .px_2p5()
+                    .px_3()
                     .py_1()
-                    .rounded(px(5.0))
-                    .bg(if active { c(ACCENT_SOFT) } else { c(BG_SUBTLE) })
+                    .rounded_full()
+                    .bg(if active {
+                        c(ACCENT_SOFT)
+                    } else {
+                        rgba(0x00000000)
+                    })
                     .border_1()
-                    .border_color(if active { c(ACCENT) } else { c(BORDER) })
+                    .border_color(if active {
+                        c(ACCENT_BORDER)
+                    } else {
+                        rgba(0x00000000)
+                    })
                     .text_xs()
                     .font_weight(if active {
-                        FontWeight::MEDIUM
+                        FontWeight::SEMIBOLD
                     } else {
                         FontWeight::NORMAL
                     })
@@ -293,7 +326,13 @@ impl MainWindow {
                         c(TEXT_SECONDARY)
                     })
                     .cursor_pointer()
-                    .hover(|s| s.border_color(c(BORDER_STRONG)))
+                    .hover(|s| {
+                        if active {
+                            s.bg(c(ACCENT_SOFT_HOVER))
+                        } else {
+                            s.bg(c(BG_HOVER)).text_color(c(TEXT_PRIMARY))
+                        }
+                    })
                     .child(label)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.set_edit_harness(choice);
@@ -329,7 +368,7 @@ impl MainWindow {
                 .justify_end()
                 .gap_2()
                 .w_full()
-                .pt_2()
+                .pt_3()
                 .border_t_1()
                 .border_color(c(BORDER))
                 .child(
@@ -357,7 +396,7 @@ impl MainWindow {
             .flex()
             .items_center()
             .justify_center()
-            .bg(rgba(0x0F172A44))
+            .bg(rgba(0x06080BB8))
             .child(panel)
     }
 }
@@ -387,14 +426,15 @@ fn render_input_row(
                         .child(label),
                 )
                 .child(
-                    subtle_button(SharedString::from(format!("{id}-clear")), "清空").on_click(
-                        cx.listener(move |_this, _, window, cx| {
+                    subtle_button(SharedString::from(format!("{id}-clear")), "清空")
+                        .h(px(22.0))
+                        .px_2p5()
+                        .on_click(cx.listener(move |_this, _, window, cx| {
                             input_for_clear.update(cx, |inp, cx| {
                                 inp.set_text("", window, cx);
                                 inp.focus(window, cx);
                             });
-                        }),
-                    ),
+                        })),
                 ),
         )
         .child(input)

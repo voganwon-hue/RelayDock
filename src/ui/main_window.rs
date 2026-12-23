@@ -6,82 +6,74 @@ use relaydock::types::{HarnessId, HarnessKind, InstallStatus};
 
 impl MainWindow {
     fn render_sidebar(&self, cx: &mut Context<Self>) -> Div {
+        let top_pad = if cfg!(target_os = "macos") {
+            px(46.0)
+        } else {
+            px(16.0)
+        };
+
         let mut content = div()
             .flex()
             .flex_col()
-            .w(px(240.0))
+            .w(px(220.0))
             .h_full()
             .flex_shrink_0()
             .bg(c(BG_SIDEBAR))
             .border_r_1()
-            .border_color(c(BORDER))
+            .border_color(c(BORDER_SUBTLE))
             .px_3()
-            .py_4()
-            .gap_4();
+            .pt(top_pad)
+            .pb_4()
+            .gap_5();
 
         // Brand header
         content = content.child(
             div()
                 .flex()
-                .flex_col()
-                .gap_3()
+                .items_center()
+                .gap_2p5()
                 .px_2()
-                .pb_3()
+                .pb_4()
                 .border_b_1()
-                .border_color(c(BORDER))
+                .border_color(c(BORDER_SUBTLE))
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap_2p5()
+                        .justify_center()
+                        .size(px(34.0))
+                        .rounded(px(10.0))
+                        .bg(c(BG_CARD))
+                        .border_1()
+                        .border_color(c(BORDER_STRONG))
+                        .flex_shrink_0()
                         .child(
                             img(std::sync::Arc::new(gpui::Image::from_bytes(
                                 gpui::ImageFormat::Png,
                                 include_bytes!("../../assets/icon-128.png").to_vec(),
                             )))
-                            .size(px(28.0))
-                            .rounded(px(6.0))
-                            .flex_shrink_0(),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(c(TEXT_PRIMARY))
-                                        .child("RelayDock"),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(c(TEXT_MUTED))
-                                        .child("AIRelay.site"),
-                                ),
+                            .size(px(26.0))
+                            .rounded(px(6.0)),
                         ),
                 )
                 .child(
                     div()
-                        .id("sidebar-import")
                         .flex()
-                        .items_center()
-                        .gap_2()
-                        .w_full()
-                        .h(px(28.0))
-                        .px_2()
-                        .rounded(px(5.0))
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(c(TEXT_SECONDARY))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(c(BG_HOVER)).text_color(c(TEXT_PRIMARY)))
-                        .child("+ 添加配置")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_add_modal(window, cx);
-                            cx.notify();
-                        })),
+                        .flex_col()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(c(TEXT_PRIMARY))
+                                .child("RelayDock"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(c(TEXT_MUTED))
+                                .child("AIRelay.site"),
+                        ),
                 ),
         );
 
@@ -90,7 +82,7 @@ impl MainWindow {
             (HarnessKind::Cli, "CLI 工具"),
             (HarnessKind::Desktop, "桌面应用"),
         ] {
-            let mut group = div().flex().flex_col().gap_0p5().child(section_label(title));
+            let mut group = div().flex().flex_col().gap_1().child(section_label(title));
             for &id in HarnessId::all() {
                 if id.kind() != kind {
                     continue;
@@ -105,26 +97,42 @@ impl MainWindow {
                         .gap_2p5()
                         .w_full()
                         .px_2p5()
-                        .py_1p5()
-                        .rounded_md()
+                        .py_2()
+                        .rounded(px(10.0))
                         .bg(if active {
                             c(BG_ACTIVE)
                         } else {
                             rgba(0x00000000)
                         })
+                        .border_1()
+                        .border_color(if active {
+                            c(BORDER_STRONG)
+                        } else {
+                            rgba(0x00000000)
+                        })
                         .cursor_pointer()
-                        .hover(|s| s.bg(c(BG_HOVER)))
+                        .hover(|s| {
+                            if active {
+                                s.bg(c(BG_ACTIVE))
+                            } else {
+                                s.bg(c(BG_HOVER))
+                            }
+                        })
                         .child(status_dot(&status))
                         .child(
                             div()
                                 .flex_1()
                                 .text_sm()
                                 .font_weight(if active {
-                                    FontWeight::MEDIUM
+                                    FontWeight::SEMIBOLD
                                 } else {
                                     FontWeight::NORMAL
                                 })
-                                .text_color(c(TEXT_PRIMARY))
+                                .text_color(if active {
+                                    c(TEXT_PRIMARY)
+                                } else {
+                                    c(TEXT_SECONDARY)
+                                })
                                 .child(id.display_name()),
                         )
                         .child(
@@ -148,7 +156,7 @@ impl MainWindow {
         }
 
         // Management group
-        let mut manage = div().flex().flex_col().gap_0p5().child(section_label("工作区"));
+        let mut manage = div().flex().flex_col().gap_1().child(section_label("工作区"));
         let nav_items = [
             ("keys", "API & Key 管理", Page::Keys),
             ("settings", "网络与终端设置", Page::Settings),
@@ -163,24 +171,47 @@ impl MainWindow {
                     .gap_2p5()
                     .w_full()
                     .px_2p5()
-                    .py_1p5()
-                    .rounded_md()
+                    .py_2()
+                    .rounded(px(10.0))
                     .bg(if active {
                         c(BG_ACTIVE)
                     } else {
                         rgba(0x00000000)
                     })
+                    .border_1()
+                    .border_color(if active {
+                        c(BORDER_STRONG)
+                    } else {
+                        rgba(0x00000000)
+                    })
                     .cursor_pointer()
-                    .hover(|s| s.bg(c(BG_HOVER)))
+                    .hover(|s| {
+                        if active {
+                            s.bg(c(BG_ACTIVE))
+                        } else {
+                            s.bg(c(BG_HOVER))
+                        }
+                    })
+                    .child(
+                        div()
+                            .size(px(6.0))
+                            .rounded_full()
+                            .bg(if active { c(ACCENT) } else { c(TEXT_MUTED) })
+                            .flex_shrink_0(),
+                    )
                     .child(
                         div()
                             .text_sm()
                             .font_weight(if active {
-                                FontWeight::MEDIUM
+                                FontWeight::SEMIBOLD
                             } else {
                                 FontWeight::NORMAL
                             })
-                            .text_color(c(TEXT_PRIMARY))
+                            .text_color(if active {
+                                c(TEXT_PRIMARY)
+                            } else {
+                                c(TEXT_SECONDARY)
+                            })
                             .child(label),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -191,26 +222,53 @@ impl MainWindow {
         }
         content = content.child(manage).child(div().flex_1());
 
+        // Bottom sidebar actions
+        let installed_count = self
+            .harnesses
+            .iter()
+            .filter(|h| matches!(h.status, InstallStatus::Installed { .. }))
+            .count();
+        let total_count = self.harnesses.len();
+
         content = content.child(
             div()
-                .pt_2()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .pt_3()
                 .border_t_1()
-                .border_color(c(BORDER))
+                .border_color(c(BORDER_SUBTLE))
                 .child(
                     div()
-                        .id("sidebar-rescan")
                         .flex()
                         .items_center()
-                        .gap_2()
+                        .justify_between()
+                        .px_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(c(TEXT_MUTED))
+                                .child("已就绪工具"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(c(TEXT_PRIMARY))
+                                .child(format!("{installed_count} / {total_count}")),
+                        ),
+                )
+                .child(
+                    accent_pill_button("sidebar-import", "+ 添加渠道配置")
                         .w_full()
-                        .h(px(28.0))
-                        .px_2p5()
-                        .rounded(px(5.0))
-                        .text_xs()
-                        .text_color(c(TEXT_SECONDARY))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(c(BG_HOVER)).text_color(c(TEXT_PRIMARY)))
-                        .child("↻ 重新扫描")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_add_modal(window, cx);
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    subtle_button("sidebar-rescan", "↻ 重新扫描环境")
+                        .w_full()
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.rescan(cx);
                         })),
@@ -220,12 +278,109 @@ impl MainWindow {
         content
     }
 
+    fn render_top_bar(&self, cx: &mut Context<Self>) -> Div {
+        let profile_count = self.profiles.profiles.len();
+        let top_pad = if cfg!(target_os = "macos") {
+            px(14.0)
+        } else {
+            px(12.0)
+        };
+
+        div()
+            .w_full()
+            .pt(top_pad)
+            .pb_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .w_full()
+                    .max_w(px(860.0))
+                    .mx_auto()
+                    .px_6()
+                    .child(
+                        // Floating status banner pill (inspired by reference top bar)
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(34.0))
+                            .px_3p5()
+                            .rounded_full()
+                            .bg(c(BG_CARD))
+                            .border_1()
+                            .border_color(c(BORDER))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .size(px(6.5))
+                                            .rounded_full()
+                                            .bg(c(ACCENT))
+                                            .flex_shrink_0(),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(c(TEXT_SECONDARY))
+                                            .child("隔离模式已启用 · 启动时按次注入环境变量，不改动本地配置"),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("topbar-goto-keys")
+                                    .flex_shrink_0()
+                                    .text_xs()
+                                    .text_color(c(TEXT_MUTED))
+                                    .cursor_pointer()
+                                    .hover(|s| s.text_color(c(TEXT_PRIMARY)))
+                                    .child(format!("{profile_count} 个渠道 ›"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.page = Page::Keys;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .flex_shrink_0()
+                            .child(
+                                subtle_button("topbar-sync", "↻ 同步").on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.rescan(cx);
+                                    },
+                                )),
+                            )
+                            .child(
+                                subtle_button("topbar-settings", "设置").on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.page = Page::Settings;
+                                        cx.notify();
+                                    },
+                                )),
+                            ),
+                    ),
+            )
+    }
+
     fn render_toast(&self, cx: &mut Context<Self>) -> Div {
         let Some(toast) = &self.toast else {
             return div();
         };
         let (dot_color, border, fg) = if toast.is_error {
-            (c(RED), c(0xF5C2C2), c(RED))
+            (c(RED), c(RED_BORDER), c(RED))
         } else {
             (c(GREEN), c(BORDER_STRONG), c(TEXT_PRIMARY))
         };
@@ -238,13 +393,13 @@ impl MainWindow {
             .items_start()
             .justify_between()
             .gap_2p5()
-            .px_3p5()
-            .py_2p5()
-            .rounded_lg()
-            .bg(c(BG_MAIN))
+            .px_4()
+            .py_3()
+            .rounded(px(14.0))
+            .bg(c(BG_CARD))
             .border_1()
             .border_color(border)
-            .shadow_md()
+            .shadow_lg()
             .overflow_hidden()
             .child(
                 div()
@@ -302,22 +457,24 @@ fn status_short(status: &InstallStatus) -> &'static str {
 impl Render for MainWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sidebar = self.render_sidebar(cx);
+        let top_bar = self.render_top_bar(cx);
 
         let inner = div()
             .flex()
             .flex_col()
             .w_full()
-            .max_w(px(820.0))
+            .max_w(px(860.0))
             .mx_auto()
-            .px_10()
-            .py_8()
+            .px_6()
+            .pt_2()
+            .pb_6()
             .child(match self.page {
                 Page::Harness(id) => self.render_harness_view(id, cx),
                 Page::Keys => self.render_keys_view(cx),
                 Page::Settings => self.render_settings_view(cx),
             });
 
-        let content_area = div()
+        let scroll_area = div()
             .flex()
             .flex_col()
             .flex_1()
@@ -325,8 +482,17 @@ impl Render for MainWindow {
             .h_full()
             .id("content-scroll")
             .overflow_y_scroll()
-            .bg(c(BG_MAIN))
             .child(inner);
+
+        let content_column = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .bg(c(BG_MAIN))
+            .child(top_bar)
+            .child(scroll_area);
 
         let mut root = div()
             .relative()
@@ -338,10 +504,10 @@ impl Render for MainWindow {
                     this.handle_edit_key_down(event, window, cx);
                 }
             }))
-            .bg(c(BG_MAIN))
+            .bg(c(BG_SHELL))
             .text_color(c(TEXT_PRIMARY))
             .child(sidebar)
-            .child(content_area);
+            .child(content_column);
 
         if self.import_modal.is_some() {
             root = root.child(self.render_import_modal(cx));

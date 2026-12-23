@@ -100,16 +100,20 @@ fn main() {
         }
 
         ui::text_input::bind_keys(cx);
-        let bounds = Bounds::centered(None, size(px(1240.0), px(800.0)), cx);
+        let bounds = Bounds::centered(None, size(px(980.0), px(660.0)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
                     title: Some("RelayDock".into()),
-                    appears_transparent: false,
-                    traffic_light_position: None,
+                    appears_transparent: cfg!(target_os = "macos"),
+                    traffic_light_position: if cfg!(target_os = "macos") {
+                        Some(point(px(18.0), px(18.0)))
+                    } else {
+                        None
+                    },
                 }),
-                window_min_size: Some(size(px(860.0), px(560.0))),
+                window_min_size: Some(size(px(820.0), px(540.0))),
                 ..Default::default()
             },
             {

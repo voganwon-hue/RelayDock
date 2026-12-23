@@ -1,4 +1,4 @@
-use crate::ui::{ACCENT, BG_MAIN, BG_SUBTLE, BORDER_STRONG, TEXT_MUTED, TEXT_PRIMARY, c};
+use crate::ui::{ACCENT, BG_CARD, BG_INSET, BORDER, TEXT_MUTED, TEXT_PRIMARY, c};
 use gpui::{
     App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, ElementId, ElementInputHandler,
     Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId,
@@ -650,7 +650,7 @@ impl Element for TextElement {
                         point(bounds.left() + start_x, bounds.top()),
                         point(bounds.left() + end_x, bounds.bottom()),
                     ),
-                    rgba(0x2383E238),
+                    rgba(0x58A6FF40),
                 )),
                 None,
             )
@@ -719,12 +719,12 @@ impl Render for TextInput {
             .flex()
             .items_center()
             .w_full()
-            .h(px(34.0))
-            .px_3()
-            .rounded(px(6.0))
-            .bg(if focused { c(BG_MAIN) } else { c(BG_SUBTLE) })
+            .h(px(36.0))
+            .px_3p5()
+            .rounded(px(10.0))
+            .bg(if focused { c(BG_CARD) } else { c(BG_INSET) })
             .border_1()
-            .border_color(if focused { c(ACCENT) } else { c(BORDER_STRONG) })
+            .border_color(if focused { c(ACCENT) } else { c(BORDER) })
             .overflow_hidden()
             .key_context("TextInput")
             .track_focus(&self.focus_handle)
