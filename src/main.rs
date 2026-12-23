@@ -12,6 +12,8 @@ mod ui;
 
 use app::MainWindow;
 
+actions!(relaydock, [Quit, CloseWindow, Hide, HideOthers, ShowAll]);
+
 fn main() {
     let config = ConfigStore::default_store()
         .unwrap_or_else(|_| ConfigStore::with_dir(std::path::PathBuf::from(".relaydock")));
@@ -61,11 +63,53 @@ fn main() {
         }
     });
     app.run(move |cx: &mut App| {
+        cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.on_action(|_: &CloseWindow, cx| {
+            if let Some(window) = cx.active_window() {
+                let _ = window.update(cx, |_, window, _| window.remove_window());
+            }
+        });
+        cx.on_action(|_: &Hide, cx| cx.hide());
+        cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+        cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+        cx.on_window_closed(|cx, _window_id| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+
+        #[cfg(target_os = "macos")]
+        {
+            cx.bind_keys([
+                KeyBinding::new("cmd-q", Quit, None),
+                KeyBinding::new("cmd-w", CloseWindow, None),
+                KeyBinding::new("cmd-h", Hide, None),
+                KeyBinding::new("cmd-alt-h", HideOthers, None),
+            ]);
+            cx.set_menus(vec![
+                Menu::new("RelayDock").items(vec![
+                    MenuItem::action("Hide RelayDock", Hide),
+                    MenuItem::action("Hide Others", HideOthers),
+                    MenuItem::action("Show All", ShowAll),
+                    MenuItem::separator(),
+                    MenuItem::action("Quit RelayDock", Quit),
+                ]),
+                Menu::new("Window").items(vec![MenuItem::action("Close Window", CloseWindow)]),
+            ]);
+        }
+
         ui::text_input::bind_keys(cx);
         let bounds = Bounds::centered(None, size(px(1240.0), px(800.0)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("RelayDock".into()),
+                    appears_transparent: false,
+                    traffic_light_position: None,
+                }),
+                window_min_size: Some(size(px(860.0), px(560.0))),
                 ..Default::default()
             },
             {
