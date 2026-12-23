@@ -1,0 +1,89 @@
+use gpui::*;
+use relaydock::config::ConfigStore;
+use relaydock::platform::{
+    InstanceCheck, extract_deeplink_from_args, register_url_scheme_if_needed, start_ipc_listener,
+};
+use std::sync::mpsc;
+
+mod app;
+mod ui;
+
+use app::MainWindow;
+
+fn main() {
+    let config = ConfigStore::default_store()
+        .unwrap_or_else(|_| ConfigStore::with_dir(std::path::PathBuf::from(".relaydock")));
+
+    let profiles = match config.load_profiles() {
+        Ok(p) => p,
+        Err(err) => {
+            eprintln!("[RelayDock] 读取 profiles.json 失败: {err}");
+            Default::default()
+        }
+    };
+    let settings = match config.load_settings() {
+        Ok(s) => s,
+        Err(err) => {
+            eprintln!("[RelayDock] 读取 settings.json 失败: {err}");
+            Default::default()
+        }
+    };
+
+    let initial_deeplink = extract_deeplink_from_args(std::env::args());
+
+    let (ipc_tx, ipc_rx) = mpsc::channel::<String>();
+    let open_url_tx = ipc_tx.clone();
+    let guard = match start_ipc_listener(config.data_dir(), initial_deeplink.clone(), ipc_tx) {
+        Ok(InstanceCheck::Primary(guard)) => Some(guard),
+        Ok(InstanceCheck::ForwardedToExisting) => {
+            // Another RelayDock instance is already running and received the deep link.
+            return;
+        }
+        Err(err) => {
+            eprintln!("[RelayDock] 启动单实例 IPC 监听失败: {err}");
+            None
+        }
+    };
+    let _ = register_url_scheme_if_needed();
+    // start_ipc_listener already forwards initial_deeplink into ipc_rx when Primary.
+    let fallback_initial_deeplink = if guard.is_some() {
+        None
+    } else {
+        initial_deeplink
+    };
+
+    let app = gpui_platform::application();
+    app.on_open_urls(move |urls| {
+        for url in urls {
+            let _ = open_url_tx.send(url);
+        }
+    });
+    app.run(move |cx: &mut App| {
+        ui::text_input::bind_keys(cx);
+        let bounds = Bounds::centered(None, size(px(1240.0), px(800.0)), cx);
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..Default::default()
+            },
+            {
+                let config = config.clone();
+                move |_window, cx| {
+                    cx.new(move |cx| {
+                        MainWindow::new(
+                            cx,
+                            config,
+                            profiles,
+                            settings,
+                            guard,
+                            Some(ipc_rx),
+                            fallback_initial_deeplink,
+                        )
+                    })
+                }
+            },
+        )
+        .detach();
+        cx.activate(true);
+    });
+}

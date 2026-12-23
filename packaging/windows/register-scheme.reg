@@ -1,0 +1,15 @@
+Windows Registry Editor Version 5.00
+
+[HKEY_CURRENT_USER\Software\Classes\relaydock]
+@="URL:RelayDock Protocol"
+"URL Protocol"=""
+
+[HKEY_CURRENT_USER\Software\Classes\relaydock\DefaultIcon]
+@="\"%LOCALAPPDATA%\\Programs\\RelayDock\\RelayDock.exe\",0"
+
+[HKEY_CURRENT_USER\Software\Classes\relaydock\shell]
+
+[HKEY_CURRENT_USER\Software\Classes\relaydock\shell\open]
+
+[HKEY_CURRENT_USER\Software\Classes\relaydock\shell\open\command]
+@="\"%LOCALAPPDATA%\\Programs\\RelayDock\\RelayDock.exe\" \"%1\""
