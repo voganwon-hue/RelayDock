@@ -105,10 +105,13 @@ impl MainWindow {
                     ),
             )
             .child(
-                inset_box()
+                div()
                     .flex()
                     .items_center()
                     .justify_between()
+                    .pt_3()
+                    .border_t_1()
+                    .border_color(c(BORDER_SUBTLE))
                     .child(
                         div()
                             .text_sm()
