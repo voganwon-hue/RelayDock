@@ -57,20 +57,6 @@ impl MainWindow {
                         })),
                     )
                     .child(
-                        secondary_button("keys-import-clipboard", "从剪贴板导入").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                if let Some(text) =
-                                    cx.read_from_clipboard().and_then(|item| item.text())
-                                {
-                                    this.open_import_from_raw(&text);
-                                } else {
-                                    this.set_toast("剪贴板为空，请先复制导入链接或 JSON", true);
-                                }
-                                cx.notify();
-                            }),
-                        ),
-                    )
-                    .child(
                         primary_button("keys-add-new", "+ 添加配置").on_click(cx.listener(
                             |this, _, window, cx| {
                                 this.open_add_modal(window, cx);
@@ -108,7 +94,7 @@ impl MainWindow {
                         div()
                             .text_xs()
                             .text_color(c(TEXT_SECONDARY))
-                            .child("从 AIRelay.site 网页一键导入，或点击右上角「从剪贴板导入」"),
+                            .child("从 AIRelay.site 网页一键导入，或点击右上角「+ 添加配置」"),
                     ),
             );
         }
@@ -213,7 +199,6 @@ impl MainWindow {
                                             )),
                                             "编辑 ›",
                                         )
-                                        .h(px(26.0))
                                         .px_3()
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             this.open_edit_modal(&pid_edit, window, cx);
@@ -228,7 +213,6 @@ impl MainWindow {
                                             )),
                                             "克隆",
                                         )
-                                        .h(px(26.0))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.clone_profile(&pid_clone);
                                             cx.notify();
@@ -242,7 +226,6 @@ impl MainWindow {
                                             )),
                                             "删除",
                                         )
-                                        .h(px(26.0))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.delete_profile_by_id(&pid_del);
                                             cx.notify();

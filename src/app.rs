@@ -9,6 +9,9 @@ use relaydock::{
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
+
+const DEFAULT_BASE_URL: &str = "https://airelay.site/v1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
@@ -21,6 +24,13 @@ pub enum Page {
 pub struct Toast {
     pub message: String,
     pub is_error: bool,
+    shown_at: Instant,
+}
+
+impl Toast {
+    fn expired(&self, now: Instant) -> bool {
+        !self.is_error && now.duration_since(self.shown_at) >= Duration::from_secs(3)
+    }
 }
 
 pub struct ImportModalState {
@@ -46,6 +56,7 @@ pub struct MainWindow {
     pub(crate) config: ConfigStore,
     pub(crate) profiles: ProfilesStore,
     pub(crate) settings: AppSettings,
+    pub(crate) proxy_input: gpui::Entity<crate::ui::text_input::TextInput>,
     pub(crate) harnesses: Vec<HarnessInfo>,
     pub(crate) available_terminals: Vec<TerminalApp>,
     pub(crate) page: Page,
@@ -98,6 +109,13 @@ impl MainWindow {
         let mut this = Self {
             config,
             profiles,
+            proxy_input: cx.new(|cx| {
+                crate::ui::text_input::TextInput::new(
+                    cx,
+                    settings.download_proxy.clone().unwrap_or_default(),
+                    "留空则直连",
+                )
+            }),
             settings,
             harnesses,
             available_terminals: launcher::detect_available_terminals(),
@@ -155,6 +173,7 @@ impl MainWindow {
         self.toast = Some(Toast {
             message: message.into(),
             is_error,
+            shown_at: Instant::now(),
         });
     }
 
@@ -178,6 +197,10 @@ impl MainWindow {
 
     pub fn poll_background(&mut self) -> bool {
         let mut changed = false;
+        if self.toast.as_ref().is_some_and(|toast| toast.expired(Instant::now())) {
+            self.toast = None;
+            changed = true;
+        }
 
         if let Some(rx) = &self.detect_rx {
             match rx.try_recv() {
@@ -292,7 +315,6 @@ impl MainWindow {
                                     modal.model_dropdown_open = false;
                                 } else {
                                     modal.fetched_models = models;
-                                    modal.model_dropdown_open = true;
                                     modal.error = None;
                                 }
                             }
@@ -309,6 +331,7 @@ impl MainWindow {
                 Err(mpsc::TryRecvError::Disconnected) => {
                     if let Some(modal) = &mut self.edit_modal {
                         modal.fetching_models = false;
+                        modal.model_dropdown_open = false;
                     }
                     changed = true;
                 }
@@ -516,10 +539,10 @@ impl MainWindow {
             crate::ui::text_input::TextInput::new(cx, "", "例如：AIRelay - Claude 专线")
         });
         let url_input = cx.new(|cx| {
-            crate::ui::text_input::TextInput::new(cx, "", "https://api.airelay.site/v1")
+            crate::ui::text_input::TextInput::new(cx, DEFAULT_BASE_URL, DEFAULT_BASE_URL)
         });
         let model_input = cx.new(|cx| {
-            crate::ui::text_input::TextInput::new(cx, "", "可选，留空则使用工具默认模型")
+            Self::model_input(cx, String::new())
         });
         let key_input = cx.new(|cx| {
             crate::ui::text_input::TextInput::new(cx, "", "sk-...")
@@ -571,14 +594,10 @@ impl MainWindow {
             crate::ui::text_input::TextInput::new(cx, profile.name.clone(), "例如：AIRelay - Claude 专线")
         });
         let url_input = cx.new(|cx| {
-            crate::ui::text_input::TextInput::new(cx, profile.base_url.clone(), "https://api.airelay.site/v1")
+            crate::ui::text_input::TextInput::new(cx, profile.base_url.clone(), DEFAULT_BASE_URL)
         });
         let model_input = cx.new(|cx| {
-            crate::ui::text_input::TextInput::new(
-                cx,
-                profile.default_model.clone().unwrap_or_default(),
-                "可选，留空则使用工具默认模型",
-            )
+            Self::model_input(cx, profile.default_model.clone().unwrap_or_default())
         });
         let key_input = cx.new(|cx| {
             crate::ui::text_input::TextInput::new(cx, api_key, "sk-...")
@@ -613,7 +632,12 @@ impl MainWindow {
             modal.error = Some("请先填写合法的接口地址（http:// 或 https://）".to_string());
             return;
         }
+        if api_key.is_empty() {
+            modal.error = Some(MISSING_MODEL_KEY.to_string());
+            return;
+        }
         modal.fetching_models = true;
+        modal.model_dropdown_open = true;
         modal.error = None;
         let proxy = self.settings.download_proxy.clone();
         let (tx, rx) = mpsc::channel();
@@ -624,25 +648,14 @@ impl MainWindow {
         });
     }
 
-    pub fn toggle_model_dropdown(&mut self, cx: &gpui::App) {
-        let should_fetch = self
-            .edit_modal
-            .as_ref()
-            .is_some_and(|m| m.fetched_models.is_empty() && !m.fetching_models);
-        if should_fetch {
-            self.fetch_edit_models(cx);
+    pub fn set_model_dropdown_open(&mut self, open: bool, cx: &gpui::App) {
+        let Some(modal) = &mut self.edit_modal else {
             return;
-        }
-        if let Some(modal) = &mut self.edit_modal {
-            modal.model_dropdown_open = !modal.model_dropdown_open;
-        }
-    }
-
-    pub fn open_model_dropdown_if_ready(&mut self) {
-        if let Some(modal) = &mut self.edit_modal {
-            if !modal.fetched_models.is_empty() {
-                modal.model_dropdown_open = true;
-            }
+        };
+        if open && modal.fetched_models.is_empty() && !modal.fetching_models {
+            self.fetch_edit_models(cx);
+        } else {
+            modal.model_dropdown_open = open;
         }
     }
 
@@ -1232,18 +1245,21 @@ impl MainWindow {
         }
     }
 
-    pub fn set_download_proxy(&mut self, proxy: Option<String>) {
-        self.settings.download_proxy = proxy.clone();
-        match self.config.save_settings(&self.settings) {
-            Ok(()) => {
-                if let Some(p) = proxy {
-                    self.set_toast(format!("下载代理已设置为 {p}"), false);
-                } else {
-                    self.set_toast("已清除下载代理", false);
-                }
-            }
-            Err(err) => self.set_toast(format!("保存设置失败：{err}"), true),
+    pub fn save_download_proxy(&mut self, raw: &str, window: &mut gpui::Window, cx: &mut gpui::App) {
+        let proxy = match parse_download_proxy(raw) {
+            Ok(value) => value,
+            Err(message) => return self.set_toast(message, true),
+        };
+        let previous = std::mem::replace(&mut self.settings.download_proxy, proxy);
+        if let Err(err) = self.config.save_settings(&self.settings) {
+            self.settings.download_proxy = previous;
+            self.set_toast(format!("保存设置失败：{err}"), true);
+            return;
         }
+        self.proxy_input.update(cx, |input, cx| {
+            input.set_text(raw.trim().to_string(), window, cx);
+        });
+        self.set_toast(if raw.trim().is_empty() { "已清除下载代理" } else { "已保存下载代理" }, false);
     }
 
     pub fn register_url_scheme(&mut self) {
@@ -1299,11 +1315,17 @@ pub fn sample_import_payload() -> ImportPayload {
     }
 }
 
+const MISSING_MODEL_KEY: &str = "请先填写 API Key";
+
 fn fetch_models_from_endpoint(
     base_url: &str,
     api_key: &str,
     proxy: Option<&str>,
 ) -> Result<Vec<String>, String> {
+    let api_key = api_key.trim();
+    if api_key.is_empty() {
+        return Err(MISSING_MODEL_KEY.to_string());
+    }
     let mut builder = reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(12));
@@ -1324,13 +1346,12 @@ fn fetch_models_from_endpoint(
 
     let mut last_err = "未能获取模型列表".to_string();
     for url in candidates {
-        let mut req = client.get(&url).header("Accept", "application/json");
-        if !api_key.is_empty() {
-            req = req
-                .header("Authorization", format!("Bearer {api_key}"))
-                .header("x-api-key", api_key)
-                .header("anthropic-version", "2023-06-01");
-        }
+        let req = client
+            .get(&url)
+            .header("Accept", "application/json")
+            .header("Authorization", format!("Bearer {api_key}"))
+            .header("x-api-key", api_key)
+            .header("anthropic-version", "2023-06-01");
         match req.send() {
             Ok(resp) => {
                 let status = resp.status();
@@ -1373,4 +1394,47 @@ fn fetch_models_from_endpoint(
         }
     }
     Err(last_err)
+}
+
+#[test]
+fn model_fetch_rejects_blank_keys_before_network_setup() {
+    for key in ["", " \t "] {
+        assert_eq!(
+            fetch_models_from_endpoint("invalid-url", key, None),
+            Err("请先填写 API Key".to_string())
+        );
+    }
+}
+
+#[test]
+fn only_success_toasts_expire_after_three_seconds() {
+    let shown_at = Instant::now();
+    let mut toast = Toast {
+        message: String::new(),
+        is_error: false,
+        shown_at,
+    };
+    assert!(!toast.expired(shown_at + Duration::from_millis(2999)));
+    assert!(toast.expired(shown_at + Duration::from_secs(3)));
+    toast.is_error = true;
+    assert!(!toast.expired(shown_at + Duration::from_secs(60)));
+}
+
+fn parse_download_proxy(raw: &str) -> Result<Option<String>, &'static str> {
+    let value = raw.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    reqwest::Proxy::all(value).map_err(|_| "代理地址无效，请检查格式")?;
+    Ok(Some(value.to_string()))
+}
+
+#[test]
+fn download_proxy_accepts_trimmed_input_and_blank_for_direct_connection() {
+    assert_eq!(parse_download_proxy("  "), Ok(None));
+    assert_eq!(
+        parse_download_proxy(" http://127.0.0.1:7890 "),
+        Ok(Some("http://127.0.0.1:7890".into()))
+    );
+    assert!(parse_download_proxy("http://[invalid").is_err());
 }

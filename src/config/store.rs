@@ -58,7 +58,7 @@ impl ConfigStore {
     }
 }
 
-fn read_json_or_default<T>(path: &Path) -> Result<T>
+pub(crate) fn read_json_or_default<T>(path: &Path) -> Result<T>
 where
     T: serde::de::DeserializeOwned + Default,
 {
@@ -74,7 +74,7 @@ where
         .with_context(|| format!("failed to parse {}", path.display()))
 }
 
-fn write_json_atomic<T>(data_dir: &Path, path: &Path, value: &T) -> Result<()>
+pub(crate) fn write_json_atomic<T>(data_dir: &Path, path: &Path, value: &T) -> Result<()>
 where
     T: serde::Serialize,
 {

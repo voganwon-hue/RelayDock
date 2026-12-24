@@ -20,6 +20,7 @@ pub enum HarnessKind {
 pub enum HarnessId {
     ClaudeCode,
     CodexCli,
+    Pi,
     ClaudeDesktop,
     CodexDesktop,
 }
@@ -29,6 +30,7 @@ impl HarnessId {
         &[
             HarnessId::ClaudeCode,
             HarnessId::CodexCli,
+            HarnessId::Pi,
             HarnessId::ClaudeDesktop,
             HarnessId::CodexDesktop,
         ]
@@ -38,6 +40,7 @@ impl HarnessId {
         match self {
             HarnessId::ClaudeCode => "claude_code",
             HarnessId::CodexCli => "codex_cli",
+            HarnessId::Pi => "pi",
             HarnessId::ClaudeDesktop => "claude_desktop",
             HarnessId::CodexDesktop => "codex_desktop",
         }
@@ -47,6 +50,7 @@ impl HarnessId {
         match self {
             HarnessId::ClaudeCode => "Claude Code",
             HarnessId::CodexCli => "Codex CLI",
+            HarnessId::Pi => "Pi",
             HarnessId::ClaudeDesktop => "Claude Desktop",
             HarnessId::CodexDesktop => "Codex App",
         }
@@ -56,6 +60,7 @@ impl HarnessId {
         match self {
             HarnessId::ClaudeCode => "Anthropic 官方终端 AI 编程助手（CLI）",
             HarnessId::CodexCli => "OpenAI 官方终端 AI 编程助手（CLI）",
+            HarnessId::Pi => "Pi 终端 AI 编程助手（CLI）",
             HarnessId::ClaudeDesktop => "Anthropic 官方桌面端应用",
             HarnessId::CodexDesktop => "OpenAI 官方 Codex 桌面端应用",
         }
@@ -63,14 +68,14 @@ impl HarnessId {
 
     pub fn kind(&self) -> HarnessKind {
         match self {
-            HarnessId::ClaudeCode | HarnessId::CodexCli => HarnessKind::Cli,
+            HarnessId::ClaudeCode | HarnessId::CodexCli | HarnessId::Pi => HarnessKind::Cli,
             HarnessId::ClaudeDesktop | HarnessId::CodexDesktop => HarnessKind::Desktop,
         }
     }
 
     pub fn supports_api_key_injection(&self) -> bool {
         match self {
-            HarnessId::ClaudeCode | HarnessId::CodexCli | HarnessId::CodexDesktop => true,
+            HarnessId::ClaudeCode | HarnessId::CodexCli | HarnessId::Pi | HarnessId::CodexDesktop => true,
             HarnessId::ClaudeDesktop => false,
         }
     }

@@ -89,10 +89,7 @@ pub fn badge(text: impl Into<SharedString>, fg: u32, bg: u32) -> Div {
         .child(text.into())
 }
 
-pub fn accent_pill_button(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-) -> Stateful<Div> {
+fn button_base(id: impl Into<ElementId>) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -100,6 +97,13 @@ pub fn accent_pill_button(
         .justify_center()
         .gap_1p5()
         .h(px(30.0))
+}
+
+pub fn accent_pill_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
+    button_base(id)
         .px_3p5()
         .rounded_full()
         .bg(c(ACCENT_SOFT))
@@ -117,13 +121,7 @@ pub fn primary_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
 ) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap_1p5()
-        .h(px(32.0))
+    button_base(id)
         .px_4()
         .rounded_full()
         .bg(c(ACCENT_SOLID))
@@ -141,13 +139,7 @@ pub fn secondary_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
 ) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap_1p5()
-        .h(px(30.0))
+    button_base(id)
         .px_3p5()
         .rounded_full()
         .bg(c(BG_SUBTLE))
@@ -165,13 +157,7 @@ pub fn subtle_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
 ) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap_1p5()
-        .h(px(28.0))
+    button_base(id)
         .px_3()
         .rounded_full()
         .bg(c(BG_SUBTLE))
@@ -193,13 +179,7 @@ pub fn danger_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
 ) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap_1p5()
-        .h(px(28.0))
+    button_base(id)
         .px_3()
         .rounded_full()
         .bg(rgba(0x00000000))
@@ -253,10 +233,11 @@ pub fn status_dot(status: &InstallStatus) -> Div {
 
 pub fn callout(text: impl Into<SharedString>) -> Div {
     div()
-        .flex()
-        .items_center()
-        .gap_2p5()
+        .block()
         .w_full()
+        .min_w_0()
+        .flex_shrink_0()
+        .whitespace_normal()
         .px_4()
         .py_3()
         .rounded(px(12.0))

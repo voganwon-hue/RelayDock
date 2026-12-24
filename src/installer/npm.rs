@@ -21,6 +21,7 @@ pub(crate) fn package_for(id: HarnessId) -> Result<&'static str> {
     match id {
         HarnessId::ClaudeCode => Ok("@anthropic-ai/claude-code"),
         HarnessId::CodexCli => Ok("@openai/codex"),
+        HarnessId::Pi => Ok("@earendil-works/pi-coding-agent"),
         other => bail!("{} 不是 CLI Harness，无法通过 npm 安装", other.display_name()),
     }
 }
@@ -422,6 +423,7 @@ mod tests {
             package_for(HarnessId::ClaudeCode).unwrap(),
             "@anthropic-ai/claude-code"
         );
+        assert_eq!(package_for(HarnessId::Pi).unwrap(), "@earendil-works/pi-coding-agent");
         assert_eq!(package_for(HarnessId::CodexCli).unwrap(), "@openai/codex");
         assert!(package_for(HarnessId::ClaudeDesktop).is_err());
         assert!(package_for(HarnessId::CodexDesktop).is_err());

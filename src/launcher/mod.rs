@@ -72,6 +72,7 @@ pub fn try_launch_with_models(
         let profile = req.profile.as_ref();
         let key = req.key.as_ref();
         match req.harness {
+            HarnessId::Pi => harness::pi::launch_env(profile, key, &req.app_data_dir),
             HarnessId::CodexDesktop | HarnessId::CodexCli => {
                 let models = (req.harness == HarnessId::CodexDesktop).then(load_models);
                 harness::codex_cli::launch_env_with_models(

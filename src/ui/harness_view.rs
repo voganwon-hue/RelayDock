@@ -160,12 +160,13 @@ impl MainWindow {
         );
 
         // Primary action area
+        let mut compatibility_notice = None;
         match &status {
             InstallStatus::NotInstalled
                 if cfg!(all(target_os = "macos", target_arch = "x86_64"))
                     && id == HarnessId::CodexDesktop =>
             {
-                hero = hero.child(
+                compatibility_notice = Some(
                     callout(
                         "当前设备为 Intel Mac（x86_64），OpenAI 官方 Codex 桌面端仅支持 Apple Silicon（M 系列）芯片，建议使用左侧的 Codex CLI。",
                     )
@@ -197,7 +198,6 @@ impl MainWindow {
                                             format!("▶  启动 {}", info.name)
                                         },
                                     )
-                                    .h(px(36.0))
                                     .px_5()
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.launch_current(id, window, cx);
@@ -252,7 +252,6 @@ impl MainWindow {
                             SharedString::from(format!("install-{}", id.as_str())),
                             "↓  一键下载安装（国内镜像优化）",
                         )
-                        .h(px(36.0))
                         .px_5()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.start_install(id);
@@ -416,13 +415,15 @@ impl MainWindow {
 
         root = root.child(hero);
 
-        // ---------------- Launch configuration Bento cards ----------------
-        if supports_api {
-            root = root.child(self.render_launch_config(id, cx));
-        } else {
+        if let Some(notice) = compatibility_notice {
+            return root.child(notice);
+        }
+        if !supports_api {
             root = root.child(callout(
                 "Claude Desktop 主要使用官方账号登录，安装后点击上方启动按钮将直接打开应用。",
             ));
+        } else if matches!(status, InstallStatus::Installed { .. }) {
+            root = root.child(self.render_launch_config(id, cx));
         }
 
         root
@@ -474,7 +475,6 @@ impl MainWindow {
                         SharedString::from(format!("goto-keys-header-{}", id.as_str())),
                         "管理渠道 ›",
                     )
-                    .h(px(26.0))
                     .px_3()
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.page = crate::app::Page::Keys;
@@ -645,51 +645,50 @@ impl MainWindow {
                         .child("工作目录"),
                 )
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            subtle_button(
-                                SharedString::from(format!("dir-clipboard-{}", id.as_str())),
-                                "从剪贴板设置",
-                            )
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(text) =
-                                    cx.read_from_clipboard().and_then(|item| item.text())
-                                {
-                                    let trimmed = text.trim().to_string();
-                                    if !trimmed.is_empty() {
-                                        this.set_working_dir(id, PathBuf::from(trimmed));
-                                    } else {
-                                        this.set_toast("剪贴板为空，无法设置工作目录", true);
-                                    }
-                                } else {
-                                    this.set_toast("无法读取剪贴板", true);
-                                }
-                                cx.notify();
-                            })),
-                        )
-                        .child(
-                            subtle_button(
-                                SharedString::from(format!("dir-home-{}", id.as_str())),
-                                "主目录",
-                            )
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.set_working_dir(id, home_dir());
-                                cx.notify();
-                            })),
-                        ),
+                    subtle_button(
+                        SharedString::from(format!("dir-home-{}", id.as_str())),
+                        "主目录",
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_working_dir(id, home_dir());
+                        cx.notify();
+                    })),
                 ),
         );
 
         dir_card = dir_card.child(
             inset_box()
+                .id(SharedString::from(format!("dir-picker-{}", id.as_str())))
                 .px_3p5()
                 .py_2p5()
                 .text_sm()
                 .text_color(c(TEXT_PRIMARY))
-                .child(working_dir.display().to_string()),
+                .cursor_pointer()
+                .hover(|s| s.border_color(c(ACCENT)))
+                .child(working_dir.display().to_string())
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    let selection = cx.prompt_for_paths(PathPromptOptions {
+                        files: false,
+                        directories: true,
+                        multiple: false,
+                        prompt: Some("选择工作目录".into()),
+                    });
+                    cx.spawn(async move |weak, cx| {
+                        let result = selection.await;
+                        let _ = weak.update(cx, |this, cx| {
+                            match result {
+                                Ok(Ok(Some(mut paths))) => {
+                                    let Some(dir) = paths.pop() else { return };
+                                    this.set_working_dir(id, dir);
+                                }
+                                Ok(Ok(None)) => return,
+                                _ => this.set_toast("无法打开目录选择器", true),
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                })),
         );
 
         let other_recent: Vec<PathBuf> = recent

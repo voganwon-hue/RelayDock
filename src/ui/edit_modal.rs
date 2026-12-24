@@ -5,7 +5,14 @@ use gpui::prelude::*;
 use gpui::*;
 use relaydock::types::HarnessId;
 
+const CHEVRON_WIDTH: f32 = 36.0;
+
 impl MainWindow {
+    pub(crate) fn model_input(cx: &mut Context<TextInput>, initial: String) -> TextInput {
+        TextInput::new(cx, initial, "可选，留空则使用工具默认模型")
+            .with_trailing_space(px(CHEVRON_WIDTH))
+    }
+
     pub fn render_edit_modal(&self, cx: &mut Context<Self>) -> Div {
         let Some(modal) = self.edit_modal.as_ref() else {
             return div();
@@ -36,26 +43,14 @@ impl MainWindow {
             .shadow_lg()
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_lg()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(c(TEXT_PRIMARY))
-                            .child(if is_create {
-                                "添加渠道配置"
-                            } else {
-                                "编辑渠道配置"
-                            }),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(c(TEXT_MUTED))
-                            .child("支持鼠标点击定位、拖拽选中、双击全选及 Cmd/Ctrl+A/C/X/V"),
-                    ),
+                    .text_lg()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(c(TEXT_PRIMARY))
+                    .child(if is_create {
+                        "添加渠道配置"
+                    } else {
+                        "编辑渠道配置"
+                    }),
             );
 
         if let Some(err) = error {
@@ -74,54 +69,27 @@ impl MainWindow {
             );
         }
 
-        // Model combobox: input + direct dropdown toggle + "获取模型列表"
-        let model_input_for_clear = model_input.clone();
-        let model_actions = div()
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .child(
-                accent_pill_button(
-                    "edit-model-fetch",
-                    if fetching_models {
-                        "获取中…"
-                    } else {
-                        "获取模型列表"
-                    },
-                )
-                .h(px(24.0))
-                .px_2p5()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.fetch_edit_models(cx);
-                    cx.notify();
-                })),
-            )
-            .child(
-                subtle_button("edit-model-clear", "清空")
-                    .h(px(24.0))
-                    .px_2p5()
-                    .on_click(cx.listener(move |_this, _, window, cx| {
-                        model_input_for_clear.update(cx, |inp, cx| {
-                            inp.set_text("", window, cx);
-                            inp.focus(window, cx);
-                        });
-                    })),
-            );
+        let model_fetch = accent_pill_button(
+            "edit-model-fetch",
+            if fetching_models { "获取中…" } else { "获取模型列表" },
+        )
+        .px_2p5()
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.fetch_edit_models(cx);
+            cx.notify();
+        }));
 
         let model_box_row = div()
-            .flex()
-            .items_center()
-            .gap_2()
+            .relative()
             .w_full()
             .child(
                 div()
                     .id("edit-model-input-wrap")
-                    .flex_1()
-                    .min_w_0()
+                    .w_full()
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
-                            this.open_model_dropdown_if_ready();
+                            this.set_model_dropdown_open(true, cx);
                             cx.notify();
                         }),
                     )
@@ -130,24 +98,19 @@ impl MainWindow {
             .child(
                 div()
                     .id("edit-model-chevron")
+                    .absolute()
+                    .right(px(1.0))
+                    .top(px(1.0))
+                    .bottom(px(1.0))
+                    .w(px(CHEVRON_WIDTH))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .w(px(36.0))
-                    .h(px(36.0))
-                    .flex_shrink_0()
-                    .rounded(px(10.0))
-                    .bg(c(BG_INSET))
-                    .border_1()
-                    .border_color(c(BORDER))
+                    .occlude()
                     .text_xs()
                     .text_color(c(TEXT_SECONDARY))
                     .cursor_pointer()
-                    .hover(|s| {
-                        s.bg(c(BG_HOVER))
-                            .border_color(c(BORDER_STRONG))
-                            .text_color(c(TEXT_PRIMARY))
-                    })
+                    .hover(|s| s.text_color(c(TEXT_PRIMARY)))
                     .child(if fetching_models {
                         "…"
                     } else if dropdown_open {
@@ -155,8 +118,8 @@ impl MainWindow {
                     } else {
                         "▾"
                     })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.toggle_model_dropdown(cx);
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_model_dropdown_open(!dropdown_open, cx);
                         cx.notify();
                     })),
             );
@@ -178,11 +141,11 @@ impl MainWindow {
                             .text_color(c(TEXT_SECONDARY))
                             .child("默认模型（可选）"),
                     )
-                    .child(model_actions),
+                    .child(model_fetch),
             )
             .child(model_box_row);
 
-        if dropdown_open && !fetched_models.is_empty() {
+        if dropdown_open {
             let query = current_model.trim().to_lowercase();
             let filtered: Vec<&String> = if query.is_empty() {
                 fetched_models.iter().collect()
@@ -219,7 +182,7 @@ impl MainWindow {
                         .py_2()
                         .text_xs()
                         .text_color(c(TEXT_MUTED))
-                        .child("没有匹配的模型"),
+                        .child(if fetching_models { "获取中…" } else { "没有匹配的模型" }),
                 );
             } else {
                 for model_id in filtered {
@@ -279,12 +242,13 @@ impl MainWindow {
         }
 
         // Harness target selector (connected segmented pills)
-        let harness_choices: [(Option<HarnessId>, &str); 4] = [
-            (None, "通用"),
-            (Some(HarnessId::ClaudeCode), "Claude Code"),
-            (Some(HarnessId::CodexCli), "Codex CLI"),
-            (Some(HarnessId::CodexDesktop), "Codex App"),
-        ];
+        let harness_choices = std::iter::once((None, "通用")).chain(
+            HarnessId::all()
+                .iter()
+                .copied()
+                .filter(HarnessId::supports_api_key_injection)
+                .map(|id| (Some(id), id.display_name())),
+        );
         let mut harness_pills = div()
             .flex()
             .items_center()
@@ -295,7 +259,7 @@ impl MainWindow {
             .border_1()
             .border_color(c(BORDER))
             .flex_wrap();
-        for (idx, (choice, label)) in harness_choices.into_iter().enumerate() {
+        for (idx, (choice, label)) in harness_choices.enumerate() {
             let active = selected_harness == choice;
             harness_pills = harness_pills.child(
                 div()
@@ -355,11 +319,11 @@ impl MainWindow {
             .child(harness_pills);
 
         panel = panel
-            .child(render_input_row("edit-name", "名称", name_input, cx))
+            .child(render_input_row("名称", name_input))
             .child(harness_section)
-            .child(render_input_row("edit-url", "接口地址", url_input, cx))
+            .child(render_input_row("接口地址", url_input))
             .child(model_section)
-            .child(render_input_row("edit-key", "API Key", key_input, cx));
+            .child(render_input_row("API Key", key_input));
 
         panel = panel.child(
             div()
@@ -401,13 +365,7 @@ impl MainWindow {
     }
 }
 
-fn render_input_row(
-    id: &'static str,
-    label: &'static str,
-    input: Entity<TextInput>,
-    cx: &mut Context<MainWindow>,
-) -> Div {
-    let input_for_clear = input.clone();
+fn render_input_row(label: &'static str, input: Entity<TextInput>) -> Div {
     div()
         .flex()
         .flex_col()
@@ -415,27 +373,10 @@ fn render_input_row(
         .w_full()
         .child(
             div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(c(TEXT_SECONDARY))
-                        .child(label),
-                )
-                .child(
-                    subtle_button(SharedString::from(format!("{id}-clear")), "清空")
-                        .h(px(22.0))
-                        .px_2p5()
-                        .on_click(cx.listener(move |_this, _, window, cx| {
-                            input_for_clear.update(cx, |inp, cx| {
-                                inp.set_text("", window, cx);
-                                inp.focus(window, cx);
-                            });
-                        })),
-                ),
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(c(TEXT_SECONDARY))
+                .child(label),
         )
         .child(input)
 }

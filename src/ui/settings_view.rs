@@ -26,7 +26,7 @@ impl MainWindow {
                             .text_2xl()
                             .font_weight(FontWeight::BOLD)
                             .text_color(c(TEXT_PRIMARY))
-                            .child("网络与终端设置"),
+                            .child("高级设置"),
                     )
                     .child(
                         div()
@@ -53,7 +53,7 @@ impl MainWindow {
                     div()
                         .text_xs()
                         .text_color(c(TEXT_MUTED))
-                        .child("用于启动 Claude Code / Codex CLI"),
+                        .child("用于启动 CLI 工具"),
                 ),
         );
 
@@ -280,70 +280,37 @@ impl MainWindow {
         );
 
         // Download proxy
-        let proxy_text = self
-            .settings
-            .download_proxy
-            .clone()
-            .unwrap_or_else(|| "未设置（直连）".to_string());
         download_card = download_card.child(
             inset_box()
                 .flex()
                 .items_center()
-                .justify_between()
                 .gap_3()
                 .px_4()
                 .py_3()
                 .child(
                     div()
-                        .flex()
-                        .flex_col()
-                        .gap_0p5()
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(c(TEXT_PRIMARY))
-                                .child("下载代理"),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(c(TEXT_MUTED))
-                                .child(proxy_text),
-                        ),
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(c(TEXT_PRIMARY))
+                        .child("下载代理"),
+                )
+                .child(div().flex_1().min_w_0().child(self.proxy_input.clone()))
+                .child(
+                    primary_button("settings-proxy-save", "保存").on_click(cx.listener(
+                        |this, _, window, cx| {
+                            let value = this.proxy_input.read(cx).text();
+                            this.save_download_proxy(&value, window, cx);
+                            cx.notify();
+                        },
+                    )),
                 )
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1p5()
-                        .child(
-                            subtle_button("settings-proxy-clipboard", "从剪贴板设置").on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    if let Some(text) =
-                                        cx.read_from_clipboard().and_then(|item| item.text())
-                                    {
-                                        let trimmed = text.trim().to_string();
-                                        if trimmed.is_empty() {
-                                            this.set_toast("剪贴板为空，无法设置代理", true);
-                                        } else {
-                                            this.set_download_proxy(Some(trimmed));
-                                        }
-                                    } else {
-                                        this.set_toast("无法读取剪贴板内容", true);
-                                    }
-                                    cx.notify();
-                                }),
-                            ),
-                        )
-                        .child(
-                            subtle_button("settings-proxy-clear", "清除").on_click(cx.listener(
-                                |this, _, _, cx| {
-                                    this.set_download_proxy(None);
-                                    cx.notify();
-                                },
-                            )),
-                        ),
+                    subtle_button("settings-proxy-clear", "清除").on_click(cx.listener(
+                        |this, _, window, cx| {
+                            this.save_download_proxy("", window, cx);
+                            cx.notify();
+                        },
+                    )),
                 ),
         );
 

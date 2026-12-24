@@ -13,6 +13,7 @@ pub mod claude_code;
 pub mod claude_desktop;
 pub mod codex_cli;
 pub mod codex_desktop;
+pub mod pi;
 
 const VERSION_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -21,6 +22,7 @@ pub fn detect_harness(id: HarnessId) -> InstallStatus {
     match id {
         HarnessId::ClaudeCode => claude_code::detect(),
         HarnessId::CodexCli => codex_cli::detect(),
+        HarnessId::Pi => detect_cli("pi"),
         HarnessId::ClaudeDesktop => claude_desktop::detect(),
         HarnessId::CodexDesktop => codex_desktop::detect(),
     }
@@ -52,6 +54,7 @@ pub fn build_launch_env(
     match id {
         HarnessId::ClaudeCode => claude_code::launch_env(profile, key),
         HarnessId::CodexCli => codex_cli::launch_env(profile, key, app_data_dir),
+        HarnessId::Pi => pi::launch_env(profile, key, app_data_dir).unwrap_or_default(),
         HarnessId::ClaudeDesktop => claude_desktop::launch_env(profile),
         HarnessId::CodexDesktop => codex_desktop::launch_env(profile, key, app_data_dir),
     }
@@ -237,7 +240,13 @@ fn is_executable_file(path: &Path) -> bool {
 
 /// Locate a CLI executable on PATH and in the well-known global install dirs.
 pub(crate) fn find_cli_executable(base: &str) -> Option<PathBuf> {
-    find_executable_in_dirs(base, &cli_search_dirs())
+    let mut dirs = cli_search_dirs();
+    if base == "pi" {
+        if let Some(home) = home_dir() {
+            dirs.push(home.join(".pi/agent/bin"));
+        }
+    }
+    find_executable_in_dirs(base, &dirs)
 }
 
 /// Run `<bin> --version` with a short timeout and return the parsed version.
@@ -632,7 +641,7 @@ mod tests {
 
     #[test]
     fn harness_ids_and_kinds_are_stable() {
-        assert_eq!(HarnessId::all().len(), 4);
+        assert_eq!(HarnessId::all().len(), 5);
         assert_eq!(HarnessId::ClaudeCode.kind(), HarnessKind::Cli);
         assert_eq!(HarnessId::ClaudeDesktop.kind(), HarnessKind::Desktop);
         assert!(!HarnessId::ClaudeDesktop.supports_api_key_injection());
@@ -641,7 +650,7 @@ mod tests {
     #[test]
     fn detect_harness_and_detect_all_return_well_formed_statuses() {
         let all = detect_all_harnesses();
-        assert_eq!(all.len(), 4);
+        assert_eq!(all.len(), HarnessId::all().len());
         for info in &all {
             assert!(!info.name.is_empty());
             assert!(matches!(
@@ -690,6 +699,41 @@ mod tests {
         assert!(!env.contains_key("ANTHROPIC_API_KEY"));
         assert!(!env.contains_key("ANTHROPIC_MODEL"));
         assert_eq!(env.get("CUSTOM_FLAG").map(String::as_str), Some("1"));
+    }
+
+    #[test]
+    fn pi_uses_isolated_channel_settings_and_an_env_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut profile = profile_with_env();
+        profile.id = "../p1".into();
+        let env = pi::launch_env(Some(&profile), Some(&key()), tmp.path()).unwrap();
+        assert_eq!(env["RELAYDOCK_PI_API_KEY"], "sk-test");
+        assert_eq!(env["CUSTOM_FLAG"], "1");
+        let dir = Path::new(&env["PI_CODING_AGENT_DIR"]);
+        assert_eq!(dir.parent().unwrap(), tmp.path().join("runtime/pi"));
+        let read = |file: &str| {
+            let raw = fs::read_to_string(dir.join(file)).unwrap();
+            assert!(!raw.contains("sk-test"));
+            serde_json::from_str::<serde_json::Value>(&raw).unwrap()
+        };
+        let models = read("models.json");
+        let provider = &models["providers"]["relaydock"];
+        assert_eq!(provider["apiKey"], "$RELAYDOCK_PI_API_KEY");
+        assert_eq!(provider["baseUrl"], profile.base_url);
+        assert_eq!(provider["models"][0]["id"], "demo-model");
+        let mut settings = read("settings.json");
+        assert_eq!(settings["defaultProvider"], "relaydock");
+        assert_eq!(settings["defaultModel"], "demo-model");
+        settings["theme"] = serde_json::json!("light");
+        fs::write(dir.join("settings.json"), settings.to_string()).unwrap();
+
+        profile.default_model = None;
+        pi::launch_env(Some(&profile), None, tmp.path()).unwrap();
+        let settings = read("settings.json");
+        assert_eq!(settings["theme"], "light");
+        assert!(settings.get("defaultModel").is_none());
+        assert_eq!(settings["defaultProvider"], "openai");
+        assert_eq!(read("models.json")["providers"]["openai"]["baseUrl"], profile.base_url);
     }
 
     #[test]
@@ -782,12 +826,7 @@ mod tests {
     #[test]
     fn empty_env_when_no_profile_or_key() {
         let tmp = tempfile::tempdir().unwrap();
-        for id in [
-            HarnessId::ClaudeCode,
-            HarnessId::CodexCli,
-            HarnessId::ClaudeDesktop,
-            HarnessId::CodexDesktop,
-        ] {
+        for &id in HarnessId::all() {
             let env = build_launch_env(id, None, None, tmp.path());
             assert!(env.is_empty(), "expected empty env for {id:?}");
         }

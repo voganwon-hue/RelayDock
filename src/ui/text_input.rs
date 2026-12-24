@@ -66,6 +66,7 @@ pub struct TextInput {
     last_bounds: Option<Bounds<Pixels>>,
     scroll_x: Pixels,
     is_selecting: bool,
+    trailing_space: Option<Pixels>,
 }
 
 impl TextInput {
@@ -87,7 +88,13 @@ impl TextInput {
             last_bounds: None,
             scroll_x: px(0.0),
             is_selecting: false,
+            trailing_space: None,
         }
+    }
+
+    pub fn with_trailing_space(mut self, width: Pixels) -> Self {
+        self.trailing_space = Some(width);
+        self
     }
 
     pub fn text(&self) -> String {
@@ -103,10 +110,6 @@ impl TextInput {
         self.scroll_x = px(0.0);
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
-    }
-
-    pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        window.focus(&self.focus_handle, cx);
     }
 
     fn left(&mut self, _: &Left, window: &mut Window, cx: &mut Context<Self>) {
@@ -721,6 +724,7 @@ impl Render for TextInput {
             .w_full()
             .h(px(36.0))
             .px_3p5()
+            .when_some(self.trailing_space, |input, width| input.pr(width))
             .rounded(px(10.0))
             .bg(if focused { c(BG_CARD) } else { c(BG_INSET) })
             .border_1()
