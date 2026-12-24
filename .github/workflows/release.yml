@@ -99,6 +99,21 @@ jobs:
         shell: pwsh
         run: cargo build --release --locked --target ${{ matrix.targets }}
 
+      - name: Verify Windows binary has no dynamic VC++ runtime dependency
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find "VC\Tools\MSVC\**\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          if (-not $dumpbin) {
+            throw "dumpbin.exe not found; cannot verify CRT linkage"
+          }
+          $deps = & $dumpbin /dependents "target/${{ matrix.targets }}/release/relaydock.exe" | Out-String
+          Write-Host $deps
+          if ($deps -match '(?i)\b(VCRUNTIME140|MSVCP140)') {
+            throw "Unexpected dynamic VC++ runtime dependency found in relaydock.exe"
+          }
+
       - name: Package Windows .zip
         if: matrix.platform == 'windows'
         shell: pwsh
