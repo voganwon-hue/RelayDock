@@ -89,12 +89,15 @@ pub(crate) fn launch_cli(
 }
 
 pub(crate) fn launch_desktop(
-    _req: &LaunchRequest,
+    req: &LaunchRequest,
     app_path: &Path,
     env: &HashMap<String, String>,
 ) -> Result<()> {
-    Command::new(app_path)
-        .envs(env)
+    let mut cmd = Command::new(app_path);
+    if req.working_dir.is_dir() {
+        cmd.current_dir(&req.working_dir);
+    }
+    cmd.envs(env)
         .spawn()
         .with_context(|| format!("无法启动桌面应用: {}", app_path.display()))?;
     Ok(())

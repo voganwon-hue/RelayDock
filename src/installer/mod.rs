@@ -1,13 +1,14 @@
 use crate::types::{AppSettings, HarnessId, HarnessKind, InstallProgressEvent};
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use std::env;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
+use std::thread;
 use std::time::{Duration, Instant};
 
-mod binary;
+pub(crate) mod binary;
 mod npm;
 
 /// Install a harness. Progress and logs are streamed through `tx`, and the
@@ -83,7 +84,26 @@ fn format_megabytes(bytes: u64) -> String {
     format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
 }
 
-/// Stream a URL to `dest`, forwarding progress events through `tx`.
+const DOWNLOAD_MAX_ATTEMPTS: usize = 4;
+
+/// Parse total byte size from an HTTP `Content-Range` header (e.g. `bytes 100-199/500`).
+pub(crate) fn parse_content_range_total(header: &str, expected_start: u64) -> Option<u64> {
+    let rest = header.trim().strip_prefix("bytes ")?;
+    let (range_part, total_part) = rest.split_once('/')?;
+    let (start_str, _end_str) = range_part.split_once('-')?;
+    let start: u64 = start_str.trim().parse().ok()?;
+    if start != expected_start {
+        return None;
+    }
+    let total_str = total_part.trim();
+    if total_str == "*" {
+        return None;
+    }
+    total_str.parse::<u64>().ok()
+}
+
+/// Stream a URL to `dest` with retry, HTTP Range resume on `.part`, and
+/// Content-Length completeness verification.
 pub(crate) fn download_to_file(
     client: &reqwest::blocking::Client,
     url: &str,
@@ -98,19 +118,99 @@ pub(crate) fn download_to_file(
             .with_context(|| format!("无法创建下载目录: {}", parent.display()))?;
     }
 
-    let mut response = client
-        .get(url)
+    let tmp_path = dest.with_extension("part");
+    let mut last_err: Option<anyhow::Error> = None;
+
+    for attempt in 1..=DOWNLOAD_MAX_ATTEMPTS {
+        if attempt > 1 {
+            let backoff_secs = (attempt as u64 - 1) * 3;
+            let _ = tx.send(InstallProgressEvent::Log(format!(
+                "{label} 第 {attempt}/{DOWNLOAD_MAX_ATTEMPTS} 次重试（等待 {backoff_secs}s）..."
+            )));
+            thread::sleep(Duration::from_secs(backoff_secs));
+        }
+
+        match download_once(client, url, &tmp_path, dest, tx, start, end, label) {
+            Ok(bytes) => return Ok(bytes),
+            Err(err) => {
+                let _ = tx.send(InstallProgressEvent::Log(format!(
+                    "{label} 第 {attempt}/{DOWNLOAD_MAX_ATTEMPTS} 次下载失败: {err:#}"
+                )));
+                last_err = Some(err);
+            }
+        }
+    }
+
+    Err(last_err.unwrap_or_else(|| anyhow::anyhow!("下载失败: {url}")))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn download_once(
+    client: &reqwest::blocking::Client,
+    url: &str,
+    tmp_path: &Path,
+    dest: &Path,
+    tx: &Sender<InstallProgressEvent>,
+    start: f32,
+    end: f32,
+    label: &str,
+) -> Result<u64> {
+    let existing_len = fs::metadata(tmp_path)
+        .map(|m| if m.is_file() { m.len() } else { 0 })
+        .unwrap_or(0);
+
+    let mut request = client.get(url);
+    if existing_len > 0 {
+        request = request.header(reqwest::header::RANGE, format!("bytes={existing_len}-"));
+    }
+
+    let mut response = request
         .send()
-        .with_context(|| format!("下载请求失败: {url}"))?
+        .with_context(|| format!("下载请求失败: {url}"))?;
+
+    // If the server says the range is not satisfiable (e.g. stale/oversized `.part`),
+    // drop `.part` and retry cleanly from byte 0.
+    if response.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE && existing_len > 0 {
+        let _ = fs::remove_file(tmp_path);
+        response = client
+            .get(url)
+            .send()
+            .with_context(|| format!("下载请求失败: {url}"))?;
+    }
+
+    let response = response
         .error_for_status()
         .with_context(|| format!("下载服务器返回错误: {url}"))?;
+    let mut response = response;
 
-    let total = response.content_length();
-    let tmp_path = dest.with_extension("part");
-    let mut file = File::create(&tmp_path)
-        .with_context(|| format!("无法创建临时下载文件: {}", tmp_path.display()))?;
+    let (mut file, mut downloaded, total) =
+        if existing_len > 0 && response.status() == reqwest::StatusCode::PARTIAL_CONTENT {
+            let total_from_range = response
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|h| parse_content_range_total(h, existing_len));
+            let total = total_from_range.or_else(|| {
+                response
+                    .content_length()
+                    .map(|rem| existing_len.saturating_add(rem))
+            });
+            let _ = tx.send(InstallProgressEvent::Log(format!(
+                "检测到未完成缓存，从 {} 断点续传...",
+                format_megabytes(existing_len)
+            )));
+            let file = OpenOptions::new()
+                .append(true)
+                .open(tmp_path)
+                .with_context(|| format!("无法打开续传临时文件: {}", tmp_path.display()))?;
+            (file, existing_len, total)
+        } else {
+            let total = response.content_length();
+            let file = File::create(tmp_path)
+                .with_context(|| format!("无法创建临时下载文件: {}", tmp_path.display()))?;
+            (file, 0_u64, total)
+        };
 
-    let mut downloaded: u64 = 0;
     let mut buffer = vec![0u8; 64 * 1024];
     let mut last_emit = Instant::now() - Duration::from_secs(1);
     let mut last_progress = -1.0_f32;
@@ -124,7 +224,8 @@ pub(crate) fn download_to_file(
         downloaded += read as u64;
 
         let progress = compute_download_progress(downloaded, total, start, end);
-        if last_emit.elapsed() >= Duration::from_millis(150) || (progress - last_progress).abs() >= 0.02
+        if last_emit.elapsed() >= Duration::from_millis(150)
+            || (progress - last_progress).abs() >= 0.02
         {
             let message = match total {
                 Some(total) => format!(
@@ -143,7 +244,21 @@ pub(crate) fn download_to_file(
 
     file.flush().context("刷新下载文件失败")?;
     drop(file);
-    fs::rename(&tmp_path, dest)
+
+    if let Some(expected) = total {
+        if downloaded != expected {
+            bail!(
+                "下载字节数不完整（已下载 {} 字节，预期 {} 字节）",
+                downloaded,
+                expected
+            );
+        }
+    }
+
+    if dest.exists() {
+        let _ = fs::remove_file(dest);
+    }
+    fs::rename(tmp_path, dest)
         .with_context(|| format!("无法保存下载文件到: {}", dest.display()))?;
     let _ = tx.send(InstallProgressEvent::Stage {
         progress: end,
@@ -178,5 +293,13 @@ mod tests {
         // This only verifies the helper returns a non-empty path in normal
         // operation; we avoid mutating process-wide env in unit tests.
         assert!(!default_app_data_dir().as_os_str().is_empty());
+    }
+
+    #[test]
+    fn parses_content_range_total_safely() {
+        assert_eq!(parse_content_range_total("bytes 100-199/500", 100), Some(500));
+        assert_eq!(parse_content_range_total("bytes 100-199/500", 0), None);
+        assert_eq!(parse_content_range_total("bytes 100-199/*", 100), None);
+        assert_eq!(parse_content_range_total("invalid", 0), None);
     }
 }
