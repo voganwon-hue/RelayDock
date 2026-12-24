@@ -88,6 +88,75 @@ pub(crate) fn launch_cli(
     Ok(())
 }
 
+/// A Store execution alias is not the path reported by the running process.
+/// Match exact desktop paths in this session, never a CLI with the same name.
+pub(crate) fn desktop_running(app_path: &Path, quit: bool) -> Result<bool> {
+    use std::os::windows::process::CommandExt;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let script = r#"
+$ErrorActionPreference = 'Stop'
+$target = $env:RELAYDOCK_DESKTOP_PATH
+$paths = @($target)
+$name = [IO.Path]::GetFileName($target)
+if ($name -eq 'chatgpt-desktop.exe') {
+    $package = Get-AppxPackage -Name OpenAI.Codex | Select-Object -First 1
+    if (!$package.InstallLocation) { throw 'Cannot resolve OpenAI.Codex installation' }
+    foreach ($relative in 'app\ChatGPT.exe','app\Codex.exe','ChatGPT.exe','Codex.exe') {
+        $paths += [IO.Path]::Combine($package.InstallLocation, $relative)
+    }
+}
+if ($name -eq 'Claude.exe') {
+    $root = [regex]::Escape([IO.Path]::GetDirectoryName($target))
+    $claudeVersion = '^' + $root + '\\app-[^\\]+\\Claude\.exe$'
+}
+$names = $paths | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Select-Object -Unique
+$session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+function Find-DesktopProcesses {
+    foreach ($n in $names) {
+        foreach ($p in [Diagnostics.Process]::GetProcessesByName($n)) {
+            try {
+                if ($p.HasExited -or $p.SessionId -ne $session) { continue }
+                $path = $p.MainModule.FileName
+                if (!$path) { throw 'Cannot determine executable path' }
+            } catch {
+                if ($p.HasExited) { continue }
+                throw
+            }
+            if ($paths -contains $path -or ($claudeVersion -and $path -match $claudeVersion)) { $p }
+        }
+    }
+}
+$found = @(Find-DesktopProcesses)
+if ($found.Count -and $env:RELAYDOCK_REQUEST_QUIT -eq '1') {
+    foreach ($p in $found) {
+        try { [void]$p.CloseMainWindow() }
+        catch { if (!$p.HasExited) { throw } }
+    }
+    # An app may minimize to the tray or wait for an unsaved-work prompt.
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        Start-Sleep -Milliseconds 250
+        $found = @(Find-DesktopProcesses)
+    } while ($found.Count -and $timer.Elapsed.TotalSeconds -lt 10)
+}
+if ($found.Count) { 'running' } else { 'stopped' }
+"#;
+    let output = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .env("RELAYDOCK_DESKTOP_PATH", app_path)
+        .env("RELAYDOCK_REQUEST_QUIT", if quit { "1" } else { "0" })
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .context("无法调用 PowerShell 检查桌面应用")?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    match (output.status.success(), stdout.trim()) {
+        (true, "running") => Ok(true),
+        (true, "stopped") => Ok(false),
+        _ => bail!("无法确认桌面应用运行状态，请检查 PowerShell 和应用安装路径"),
+    }
+}
+
 pub(crate) fn launch_desktop(
     req: &LaunchRequest,
     app_path: &Path,
@@ -106,6 +175,18 @@ pub(crate) fn launch_desktop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_detection_requires_the_matching_executable_path() {
+        let exe = std::env::current_exe().unwrap();
+        assert!(desktop_running(&exe, false).unwrap());
+        let other = exe
+            .parent()
+            .unwrap()
+            .join("other")
+            .join(exe.file_name().unwrap());
+        assert!(!desktop_running(&other, false).unwrap());
+    }
 
     #[test]
     fn powershell_single_quote_is_doubled() {

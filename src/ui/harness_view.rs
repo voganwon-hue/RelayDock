@@ -191,12 +191,16 @@ impl MainWindow {
                                 .child(
                                     primary_button(
                                         SharedString::from(format!("launch-{}", id.as_str())),
-                                        format!("▶  启动 {}", info.name),
+                                        if self.launching_desktop == Some(id) {
+                                            format!("正在启动 {}…", info.name)
+                                        } else {
+                                            format!("▶  启动 {}", info.name)
+                                        },
                                     )
                                     .h(px(36.0))
                                     .px_5()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.launch_current(id);
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.launch_current(id, window, cx);
                                         cx.notify();
                                     })),
                                 )

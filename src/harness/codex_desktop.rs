@@ -1,6 +1,7 @@
-use crate::types::{ApiKeyEntry, ApiProfile, InstallStatus};
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use crate::types::InstallStatus;
+#[cfg(target_os = "windows")]
+use std::path::Path;
+use std::path::PathBuf;
 
 #[cfg(target_os = "macos")]
 const CODEX_MACOS_BUNDLE_ID: &str = "com.openai.codex";
@@ -58,41 +59,7 @@ pub fn detect() -> InstallStatus {
     }
 }
 
-/// Build the isolated environment for launching the Codex desktop app. Desktop
-/// builds share the Codex configuration format, so we provide the same isolated
-/// `CODEX_HOME` plus API variables.
-pub fn launch_env(
-    profile: Option<&ApiProfile>,
-    key: Option<&ApiKeyEntry>,
-    app_data_dir: &Path,
-) -> HashMap<String, String> {
-    let mut env = HashMap::new();
-
-    if let Some(profile) = profile {
-        super::merge_profile_env(&mut env, Some(profile));
-
-        let base_url = profile.base_url.trim();
-        if !base_url.is_empty() {
-            env.insert("OPENAI_BASE_URL".to_string(), base_url.to_string());
-        }
-
-        if let Some(codex_home) = super::prepare_codex_home(profile, app_data_dir) {
-            env.insert(
-                "CODEX_HOME".to_string(),
-                codex_home.to_string_lossy().into_owned(),
-            );
-        }
-    }
-
-    if let Some(key) = key {
-        let api_key = key.api_key.trim();
-        if !api_key.is_empty() {
-            env.insert("OPENAI_API_KEY".to_string(), api_key.to_string());
-        }
-    }
-
-    env
-}
+pub use super::codex_cli::launch_env;
 
 #[cfg(target_os = "macos")]
 fn app_candidates_macos() -> Vec<std::path::PathBuf> {

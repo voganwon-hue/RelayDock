@@ -259,6 +259,35 @@ fn app_executable(app_path: &Path) -> Option<PathBuf> {
     None
 }
 
+/// Match the bundle itself, excluding helpers and similarly named CLI processes.
+pub(crate) fn desktop_running(app_path: &Path, quit: bool) -> Result<bool> {
+    const SCRIPT: &str = r#"
+ObjC.import('AppKit')
+function run(argv) {
+    const running = () => $.NSWorkspace.sharedWorkspace.runningApplications.js
+        .filter(app => ObjC.unwrap(app.bundleURL.path) === argv[0])
+    if (argv[1] === 'quit') {
+        running().forEach(app => { app.terminate })
+        for (let i = 0; i < 40 && running().length; i++) {
+            $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.25))
+        }
+    }
+    return running().length > 0
+}
+"#;
+    let output = Command::new("/usr/bin/osascript")
+        .args(["-l", "JavaScript", "-e", SCRIPT])
+        .arg(app_path)
+        .arg(if quit { "quit" } else { "check" })
+        .output()
+        .context("无法查询正在运行的桌面应用")?;
+    match String::from_utf8_lossy(&output.stdout).trim() {
+        "true" if output.status.success() => Ok(true),
+        "false" if output.status.success() => Ok(false),
+        _ => bail!("无法检查应用状态：{}", String::from_utf8_lossy(&output.stderr).trim()),
+    }
+}
+
 pub(crate) fn launch_desktop(
     req: &LaunchRequest,
     app_path: &Path,

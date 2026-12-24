@@ -18,6 +18,15 @@ pub fn launch_env(
     key: Option<&ApiKeyEntry>,
     app_data_dir: &Path,
 ) -> HashMap<String, String> {
+    launch_env_with_models(profile, key, app_data_dir, None).unwrap_or_default()
+}
+
+pub(crate) fn launch_env_with_models(
+    profile: Option<&ApiProfile>,
+    key: Option<&ApiKeyEntry>,
+    app_data_dir: &Path,
+    models: Option<&[String]>,
+) -> anyhow::Result<HashMap<String, String>> {
     let mut env = HashMap::new();
 
     if let Some(profile) = profile {
@@ -28,12 +37,8 @@ pub fn launch_env(
             env.insert("OPENAI_BASE_URL".to_string(), base_url.to_string());
         }
 
-        if let Some(codex_home) = super::prepare_codex_home(profile, app_data_dir) {
-            env.insert(
-                "CODEX_HOME".to_string(),
-                codex_home.to_string_lossy().into_owned(),
-            );
-        }
+        let home = super::prepare_codex_home(profile, app_data_dir, models)?;
+        env.insert("CODEX_HOME".to_string(), home.to_string_lossy().into_owned());
     }
 
     if let Some(key) = key {
@@ -43,5 +48,5 @@ pub fn launch_env(
         }
     }
 
-    env
+    Ok(env)
 }

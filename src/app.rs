@@ -52,6 +52,7 @@ pub struct MainWindow {
     pub(crate) selected_profile_id: Option<String>,
     pub(crate) reveal_keys: bool,
     pub(crate) logs: HashMap<HarnessId, Vec<String>>,
+    pub(crate) launching_desktop: Option<HarnessId>,
     pub(crate) install_rx: Option<(HarnessId, Receiver<InstallProgressEvent>)>,
     pub(crate) detect_rx: Option<Receiver<Vec<HarnessInfo>>>,
     pub(crate) models_rx: Option<Receiver<Result<Vec<String>, String>>>,
@@ -104,6 +105,7 @@ impl MainWindow {
             selected_profile_id,
             reveal_keys: false,
             logs: HashMap::new(),
+            launching_desktop: None,
             install_rx: None,
             detect_rx: None,
             models_rx: None,
@@ -1096,7 +1098,12 @@ impl MainWindow {
         }
     }
 
-    pub fn launch_current(&mut self, id: HarnessId) {
+    pub fn launch_current(
+        &mut self,
+        id: HarnessId,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let info = self.harness(id).clone();
         let supported = info.supports_api_config && id.supports_api_key_injection();
         let working_dir = self.working_dir_for(id);
@@ -1120,10 +1127,85 @@ impl MainWindow {
             terminal: self.settings.preferred_terminal,
             app_data_dir: self.config.data_dir().clone(),
         };
-        match launcher::launch_harness(&req) {
-            Ok(()) => self.set_toast(format!("已启动 {}", info.name), false),
-            Err(err) => self.set_toast(format!("启动 {} 失败：{err}", info.name), true),
+        if id.kind() == HarnessKind::Cli {
+            match launcher::launch_harness(&req) {
+                Ok(()) => self.set_toast(format!("已启动 {}", info.name), false),
+                Err(err) => self.set_toast(format!("启动 {} 失败：{err}", info.name), true),
+            }
+            return;
         }
+        if let Some(active) = self.launching_desktop {
+            self.set_toast(format!("正在处理 {} 的启动请求", active.display_name()), false);
+            return;
+        }
+        let proxy = self.settings.download_proxy.clone();
+        self.launching_desktop = Some(id);
+        cx.spawn_in(window, async move |weak, cx| {
+            let mut confirmed = false;
+            let result = loop {
+                let request = req.clone();
+                let proxy = proxy.clone();
+                let (result, warning) = cx.background_executor().spawn(async move {
+                    let mut warning = None;
+                    let result = launcher::try_launch_with_models(&request, confirmed, || {
+                        let Some(profile) = &request.profile else { return Vec::new() };
+                        let url = profile.base_url.trim();
+                        if url.is_empty() {
+                            return Vec::new();
+                        }
+                        let key = request.key.as_ref().map_or("", |k| k.api_key.trim());
+                        let models = fetch_models_from_endpoint(url, key, proxy.as_deref())
+                            .unwrap_or_default();
+                        if models.is_empty() {
+                            warning = Some(if profile.default_model.as_ref().is_some_and(|m| !m.trim().is_empty()) {
+                                "未获取到模型列表，仅使用默认模型"
+                            } else {
+                                "未获取到模型列表，使用 Codex 内置列表"
+                            });
+                        }
+                        models
+                    });
+                    (result, warning)
+                }).await;
+                match result {
+                    Ok(launcher::LaunchOutcome::Started) => break Some(Ok(warning)),
+                    Err(err) => break Some(Err(err)),
+                    Ok(launcher::LaunchOutcome::NeedsConfirmation) => {
+                        let name = if id == HarnessId::CodexDesktop {
+                            "ChatGPT（Codex App）"
+                        } else {
+                            id.display_name()
+                        };
+                        let Ok(answer) = cx.update(|window, cx| {
+                            window.prompt(
+                                gpui::PromptLevel::Warning,
+                                &format!("{name} 正在运行"),
+                                Some("需要退出当前应用并重新启动，才能应用本次启动设置。请先保存未完成的工作。"),
+                                &[
+                                    gpui::PromptButton::cancel("取消"),
+                                    gpui::PromptButton::new("关闭并重新启动"),
+                                ],
+                                cx,
+                            )
+                        }) else { return };
+                        if !matches!(answer.await, Ok(1)) {
+                            break None;
+                        }
+                        confirmed = true;
+                    }
+                }
+            };
+            let _ = weak.update(cx, |this, cx| {
+                this.launching_desktop = None;
+                match result {
+                    Some(Ok(Some(warning))) => this.set_toast(format!("已启动 {}，{warning}", info.name), true),
+                    Some(Ok(None)) => this.set_toast(format!("已启动 {}", info.name), false),
+                    Some(Err(err)) => this.set_toast(format!("启动 {} 失败：{err}", info.name), true),
+                    None => {}
+                }
+                cx.notify();
+            });
+        }).detach();
     }
 
     pub fn set_terminal(&mut self, terminal: TerminalApp) {
@@ -1223,6 +1305,7 @@ fn fetch_models_from_endpoint(
     proxy: Option<&str>,
 ) -> Result<Vec<String>, String> {
     let mut builder = reqwest::blocking::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(12));
     if let Some(p) = proxy.map(str::trim).filter(|s| !s.is_empty()) {
         let proxy_obj = reqwest::Proxy::all(p).map_err(|e| format!("代理配置无效：{e}"))?;

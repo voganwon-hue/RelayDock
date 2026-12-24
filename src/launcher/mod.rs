@@ -1,6 +1,6 @@
 use crate::harness;
-use crate::types::{HarnessKind, LaunchRequest, TerminalApp};
-use anyhow::{bail, Result};
+use crate::types::{HarnessId, HarnessKind, LaunchRequest, TerminalApp};
+use anyhow::{Result, bail};
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -23,22 +23,41 @@ pub fn detect_available_terminals() -> Vec<TerminalApp> {
     }
 }
 
-/// Launch a harness using an isolated environment. For CLIs this opens an
-/// external terminal; for desktop apps it starts the application directly.
-pub fn launch_harness(req: &LaunchRequest) -> Result<()> {
-    if !req.working_dir.is_dir() {
-        bail!(
-            "工作目录不存在或不是目录: {}",
-            req.working_dir.display()
-        );
-    }
+#[cfg(target_os = "macos")]
+use macos::desktop_running;
+#[cfg(target_os = "windows")]
+use windows::desktop_running;
 
-    let env = harness::build_launch_env(
-        req.harness,
-        req.profile.as_ref(),
-        req.key.as_ref(),
-        &req.app_data_dir,
-    );
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn desktop_running(_: &std::path::Path, _: bool) -> Result<bool> {
+    bail!("当前平台暂不支持桌面端启动")
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum LaunchOutcome {
+    NeedsConfirmation,
+    Started,
+}
+
+pub fn launch_harness(req: &LaunchRequest) -> Result<()> {
+    match try_launch(req, false)? {
+        LaunchOutcome::Started => Ok(()),
+        LaunchOutcome::NeedsConfirmation => bail!("应用正在运行，请先退出"),
+    }
+}
+
+pub fn try_launch(req: &LaunchRequest, restart_confirmed: bool) -> Result<LaunchOutcome> {
+    try_launch_with_models(req, restart_confirmed, Vec::new)
+}
+
+pub fn try_launch_with_models(
+    req: &LaunchRequest,
+    restart_confirmed: bool,
+    load_models: impl FnOnce() -> Vec<String>,
+) -> Result<LaunchOutcome> {
+    if !req.working_dir.is_dir() {
+        bail!("工作目录不存在或不是目录: {}", req.working_dir.display());
+    }
 
     let installed_path = match harness::detect_harness(req.harness) {
         crate::types::InstallStatus::Installed { path, .. } => path,
@@ -48,10 +67,50 @@ pub fn launch_harness(req: &LaunchRequest) -> Result<()> {
         ),
     };
 
-    match req.harness.kind() {
-        HarnessKind::Cli => launch_cli(req, &installed_path, &env),
-        HarnessKind::Desktop => launch_desktop(req, &installed_path, &env),
+    // Preparing CODEX_HOME writes configuration. Defer it until the old app exits.
+    let environment = || {
+        let profile = req.profile.as_ref();
+        let key = req.key.as_ref();
+        match req.harness {
+            HarnessId::CodexDesktop | HarnessId::CodexCli => {
+                let models = (req.harness == HarnessId::CodexDesktop).then(load_models);
+                harness::codex_cli::launch_env_with_models(
+                    profile, key, &req.app_data_dir, models.as_deref(),
+                )
+            }
+            _ => Ok(harness::build_launch_env(req.harness, profile, key, &req.app_data_dir)),
+        }
+    };
+    if req.harness.kind() == HarnessKind::Desktop {
+        return start_desktop(
+            restart_confirmed,
+            |quit| desktop_running(&installed_path, quit),
+            || launch_desktop(req, &installed_path, &environment()?),
+        );
     }
+    launch_cli(req, &installed_path, &environment()?)?;
+    Ok(LaunchOutcome::Started)
+}
+
+fn start_desktop(
+    restart_confirmed: bool,
+    running: impl Fn(bool) -> Result<bool>,
+    launch: impl FnOnce() -> Result<()>,
+) -> Result<LaunchOutcome> {
+    if running(restart_confirmed)? {
+        if !restart_confirmed {
+            return Ok(LaunchOutcome::NeedsConfirmation);
+        }
+        bail!("应用仍在运行，请保存工作并从应用菜单或系统托盘退出后重试");
+    }
+    launch()?;
+    for _ in 0..5 {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        if running(false)? {
+            return Ok(LaunchOutcome::Started);
+        }
+    }
+    bail!("已发送启动请求，但未检测到应用进程，请检查应用是否正常打开");
 }
 
 #[cfg(target_os = "macos")]
@@ -106,4 +165,52 @@ fn launch_desktop(
     _env: &std::collections::HashMap<String, String>,
 ) -> Result<()> {
     bail!("当前平台暂不支持桌面端启动")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn running_app_requires_confirmation_before_quit_or_launch() {
+        let result = start_desktop(
+            false,
+            |quit| {
+                assert!(!quit);
+                Ok(true)
+            },
+            || panic!("unexpected launch"),
+        );
+        assert_eq!(result.unwrap(), LaunchOutcome::NeedsConfirmation);
+    }
+
+    #[test]
+    fn app_still_running_after_quit_blocks_relaunch() {
+        let result = start_desktop(
+            true,
+            |quit| {
+                assert!(quit);
+                Ok(true)
+            },
+            || panic!("unexpected launch"),
+        );
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn restart_waits_for_exit_then_verifies_new_process() {
+        let launched = std::cell::Cell::new(false);
+        let result = start_desktop(
+            true,
+            |quit| {
+                assert_eq!(quit, !launched.get());
+                Ok(launched.get())
+            },
+            || {
+                launched.set(true);
+                Ok(())
+            },
+        );
+        assert_eq!(result.unwrap(), LaunchOutcome::Started);
+    }
 }

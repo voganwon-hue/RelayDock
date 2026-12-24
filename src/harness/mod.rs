@@ -380,20 +380,48 @@ pub(crate) fn app_bundle_executable_name(app_path: &Path) -> Option<String> {
 pub(crate) fn prepare_codex_home(
     profile: &ApiProfile,
     app_data_dir: &Path,
-) -> Option<PathBuf> {
+    models: Option<&[String]>,
+) -> Result<PathBuf> {
     let id = sanitize_profile_id(&profile.id);
     let home = app_data_dir.join("runtime").join("codex").join(id);
-    fs::create_dir_all(&home).ok()?;
+    fs::create_dir_all(&home)?;
 
     let mut config = String::new();
     config.push_str("model_provider = \"relaydock\"\n");
+    let mut ids = Vec::new();
     if let Some(model) = profile
         .default_model
         .as_deref()
         .map(str::trim)
         .filter(|m| !m.is_empty())
     {
+        if models.is_some() {
+            ids.push(model);
+        }
         config.push_str(&format!("model = \"{}\"\n", toml_escape(model)));
+    }
+    let mut seen = std::collections::HashSet::new();
+    ids.extend(models.unwrap_or_default().iter().map(|id| id.trim()).filter(|id| !id.is_empty()));
+    ids.retain(|id| seen.insert(*id));
+    if !ids.is_empty() {
+        // Codex expects ModelInfo records, while /models only supplies IDs.
+        let entries: Vec<_> = ids.iter().enumerate().map(|(priority, id)| {
+            serde_json::json!({
+                "slug": id, "display_name": id, "description": id,
+                "visibility": "list", "supported_in_api": true, "priority": priority,
+                "shell_type": "shell_command", "supported_reasoning_levels": [],
+                "supports_reasoning_summaries": false, "support_verbosity": false,
+                "base_instructions": "You are a coding assistant.",
+                "truncation_policy": {"mode": "tokens", "limit": 10000},
+                "experimental_supported_tools": []
+            })
+        }).collect();
+        let path = home.join("models.json");
+        fs::write(&path, serde_json::to_vec(&serde_json::json!({"models": entries}))?)?;
+        config.push_str(&format!(
+            "model_catalog_json = \"{}\"\n",
+            toml_escape(&path.to_string_lossy())
+        ));
     }
     config.push('\n');
     config.push_str("[model_providers.relaydock]\n");
@@ -407,8 +435,8 @@ pub(crate) fn prepare_codex_home(
     config.push_str("env_key = \"OPENAI_API_KEY\"\n");
     config.push_str("wire_api = \"responses\"\n");
 
-    fs::write(home.join("config.toml"), config).ok()?;
-    Some(home)
+    fs::write(home.join("config.toml"), config)?;
+    Ok(home)
 }
 
 fn sanitize_profile_id(id: &str) -> String {
@@ -689,6 +717,38 @@ mod tests {
         assert!(config.contains("model_provider = \"relaydock\""));
         assert!(config.contains("base_url = \"https://api.example.com\""));
         assert!(config.contains("model = \"demo-model\""));
+        assert!(!config.contains("model_catalog_json"));
+    }
+
+    #[test]
+    fn codex_catalog_prioritizes_default_and_replaces_previous_list() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut profile = profile_with_env();
+        let models = ["other", "demo-model", " other ", ""].map(String::from);
+        let home = prepare_codex_home(&profile, tmp.path(), Some(&models)).unwrap();
+        let catalog: serde_json::Value = serde_json::from_slice(
+            &fs::read(home.join("models.json")).unwrap(),
+        ).unwrap();
+        let entries = catalog["models"].as_array().unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0]["slug"], "demo-model");
+        assert_eq!(entries[1]["slug"], "other");
+        assert_eq!(entries[1]["visibility"], "list");
+        assert_eq!(entries[1]["supported_in_api"], true);
+
+        prepare_codex_home(&profile, tmp.path(), Some(&[])).unwrap();
+        let config = fs::read_to_string(home.join("config.toml")).unwrap();
+        assert!(config.contains("model_catalog_json = "));
+        let fallback: serde_json::Value = serde_json::from_slice(
+            &fs::read(home.join("models.json")).unwrap(),
+        ).unwrap();
+        assert_eq!(fallback["models"].as_array().unwrap().len(), 1);
+        assert_eq!(fallback["models"][0]["slug"], "demo-model");
+
+        profile.default_model = None;
+        prepare_codex_home(&profile, tmp.path(), Some(&[])).unwrap();
+        let config = fs::read_to_string(home.join("config.toml")).unwrap();
+        assert!(!config.contains("model_catalog_json"));
     }
 
     #[test]
@@ -738,7 +798,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let mut profile = profile_with_env();
         profile.id = "../evil/id".to_string();
-        let home = prepare_codex_home(&profile, tmp.path()).unwrap();
+        let home = prepare_codex_home(&profile, tmp.path(), None).unwrap();
         assert!(home.starts_with(tmp.path().join("runtime/codex")));
         assert_eq!(home.file_name().unwrap(), "___evil_id");
     }
