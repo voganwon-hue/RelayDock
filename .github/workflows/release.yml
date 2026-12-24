@@ -20,20 +20,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - label: macOS ARM64
-            os: macos-15
-            target: aarch64-apple-darwin
-            asset_name: RelayDock-macos-arm64
-            platform: macos
-          - label: macOS Intel (x86_64)
-            os: macos-15
-            target: x86_64-apple-darwin
-            asset_name: RelayDock-macos-x86_64
+          - label: macOS (ARM64 + x86_64)
+            os: macos-latest
+            targets: aarch64-apple-darwin, x86_64-apple-darwin
+            cache_key: macos-arm64-x86_64
+            artifact_name: RelayDock-macos
             platform: macos
           - label: Windows x86_64
             os: windows-latest
-            target: x86_64-pc-windows-msvc
-            asset_name: RelayDock-windows-x86_64
+            targets: x86_64-pc-windows-msvc
+            cache_key: x86_64-pc-windows-msvc
+            artifact_name: RelayDock-windows-x86_64
             platform: windows
 
     steps:
@@ -43,12 +40,12 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.targets }}
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          key: ${{ matrix.cache_key }}
 
       - name: Resolve version (macOS)
         if: matrix.platform == 'macos'
@@ -61,37 +58,46 @@ jobs:
           fi
           echo "APP_VERSION=${VERSION}" >> "$GITHUB_ENV"
 
-      - name: Build release binary (macOS)
+      - name: Build and bundle macOS .app and .dmg
         if: matrix.platform == 'macos'
         shell: bash
         env:
           MACOSX_DEPLOYMENT_TARGET: "11.0"
-        run: cargo build --release --locked --target ${{ matrix.target }}
-
-      - name: Bundle macOS .app and .dmg
-        if: matrix.platform == 'macos'
-        shell: bash
         run: |
           chmod +x packaging/macos/bundle.sh
-          ./packaging/macos/bundle.sh release ${{ matrix.target }}
+          rm -rf dist
+          mkdir -p dist
 
-          STAGE_DIR="dist/dmg-stage"
-          rm -rf "$STAGE_DIR" dist/*.dmg
-          mkdir -p "$STAGE_DIR" dist
-          cp -R "target/${{ matrix.target }}/release/RelayDock.app" "$STAGE_DIR/"
-          ln -s /Applications "$STAGE_DIR/Applications"
+          for pair in \
+            "aarch64-apple-darwin:RelayDock-macos-arm64" \
+            "x86_64-apple-darwin:RelayDock-macos-x86_64"
+          do
+            target="${pair%%:*}"
+            asset_name="${pair#*:}"
 
-          hdiutil create \
-            -volname "RelayDock" \
-            -srcfolder "$STAGE_DIR" \
-            -ov \
-            -format UDZO \
-            "dist/${{ matrix.asset_name }}.dmg"
+            cargo build --release --locked --target "$target"
+            ./packaging/macos/bundle.sh release "$target"
+
+            STAGE_DIR="dist/dmg-stage"
+            rm -rf "$STAGE_DIR" "dist/${asset_name}.dmg"
+            mkdir -p "$STAGE_DIR"
+            cp -R "target/${target}/release/RelayDock.app" "$STAGE_DIR/"
+            ln -s /Applications "$STAGE_DIR/Applications"
+
+            hdiutil create \
+              -volname "RelayDock" \
+              -srcfolder "$STAGE_DIR" \
+              -ov \
+              -format UDZO \
+              "dist/${asset_name}.dmg"
+          done
+
+          rm -rf dist/dmg-stage
 
       - name: Build release binary (Windows)
         if: matrix.platform == 'windows'
         shell: pwsh
-        run: cargo build --release --locked --target ${{ matrix.target }}
+        run: cargo build --release --locked --target ${{ matrix.targets }}
 
       - name: Package Windows .zip
         if: matrix.platform == 'windows'
@@ -99,14 +105,14 @@ jobs:
         run: |
           $stage = "dist/RelayDock"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item "target/${{ matrix.target }}/release/relaydock.exe" "$stage/RelayDock.exe"
+          Copy-Item "target/${{ matrix.targets }}/release/relaydock.exe" "$stage/RelayDock.exe"
           Copy-Item "packaging/windows/register-scheme.reg" "$stage/register-scheme.reg"
-          Compress-Archive -Path "$stage/*" -DestinationPath "dist/${{ matrix.asset_name }}.zip" -Force
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist/${{ matrix.artifact_name }}.zip" -Force
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.asset_name }}
+          name: ${{ matrix.artifact_name }}
           path: |
             dist/*.dmg
             dist/*.zip
