@@ -113,15 +113,12 @@ jobs:
             throw "Unexpected dynamic VC++ runtime dependency found in relaydock.exe"
           }
 
-      - name: Package Windows .zip
+      - name: Stage Windows executable
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
-          $stage = "dist/RelayDock"
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item "target/${{ matrix.targets }}/release/relaydock.exe" "$stage/RelayDock.exe"
-          Copy-Item "packaging/windows/register-scheme.reg" "$stage/register-scheme.reg"
-          Compress-Archive -Path "$stage/*" -DestinationPath "dist/${{ matrix.artifact_name }}-v${env:APP_VERSION}.zip" -Force
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "target/${{ matrix.targets }}/release/relaydock.exe" "dist/RelayDock.exe"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
@@ -129,7 +126,7 @@ jobs:
           name: ${{ matrix.artifact_name }}-v${{ env.APP_VERSION }}
           path: |
             dist/*.dmg
-            dist/*.zip
+            dist/RelayDock.exe
           if-no-files-found: error
 
   release:
@@ -141,8 +138,17 @@ jobs:
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
-          path: release-assets
-          merge-multiple: true
+          path: artifacts
+
+      - name: Prepare release assets
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          cp artifacts/*/*.dmg release-assets/
+          for exe in artifacts/*/RelayDock.exe; do
+            artifact_name="$(basename "$(dirname "$exe")")"
+            zip -j "release-assets/${artifact_name}.zip" "$exe"
+          done
 
       - name: Generate SHA256SUMS
         shell: bash
