@@ -26,6 +26,7 @@ impl MainWindow {
             InstallStatus::Installing { progress, .. } => {
                 format!("安装中 {}%", (progress * 100.0).round())
             }
+            InstallStatus::AwaitingWizard => "等待安装".to_string(),
             InstallStatus::Checking => "检测中…".to_string(),
             InstallStatus::Error(_) => "安装异常".to_string(),
         };
@@ -45,6 +46,7 @@ impl MainWindow {
             InstallStatus::Installing { progress, .. } => {
                 format!("{}%", (progress * 100.0).round())
             }
+            InstallStatus::AwaitingWizard => "等待安装".to_string(),
             InstallStatus::Checking => "检测中".to_string(),
             InstallStatus::Error(_) => "异常".to_string(),
         };
@@ -255,6 +257,27 @@ impl MainWindow {
                     ),
                 );
             }
+            InstallStatus::AwaitingWizard => {
+                hero = hero.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .text_xs()
+                        .text_color(c(AMBER))
+                        .child("请在系统向导中完成安装，然后重新检测。")
+                        .child(
+                            primary_button(
+                                SharedString::from(format!("redetect-{}", id.as_str())),
+                                "重新检测",
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.redetect_harness(id);
+                                cx.notify();
+                            })),
+                        ),
+                );
+            }
             InstallStatus::Checking => {
                 hero = hero.child(
                     div()
@@ -355,7 +378,7 @@ impl MainWindow {
         // Install logs
         if matches!(
             status,
-            InstallStatus::Installing { .. } | InstallStatus::Error(_)
+            InstallStatus::Installing { .. } | InstallStatus::AwaitingWizard | InstallStatus::Error(_)
         ) && let Some(logs) = self.logs.get(&id)
             && !logs.is_empty()
         {

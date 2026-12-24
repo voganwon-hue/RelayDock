@@ -141,6 +141,7 @@ impl MainWindow {
                                 .text_color(c(match status {
                                     InstallStatus::Installed { .. } => GREEN,
                                     InstallStatus::Installing { .. } => ACCENT,
+                                    InstallStatus::AwaitingWizard => AMBER,
                                     InstallStatus::Error(_) => RED,
                                     _ => TEXT_MUTED,
                                 }))
@@ -450,6 +451,7 @@ fn status_short(status: &InstallStatus) -> &'static str {
         InstallStatus::NotInstalled => "未安装",
         InstallStatus::Installing { .. } => "安装中",
         InstallStatus::Checking => "检测中",
+        InstallStatus::AwaitingWizard => "等待安装",
         InstallStatus::Error(_) => "异常",
     }
 }

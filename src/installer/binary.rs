@@ -456,7 +456,7 @@ pub(crate) fn parse_appx_manifest_executable(xml: &str) -> Option<String> {
     None
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", test))]
 enum WindowsInstallOutcome {
     Completed,
     LaunchedWizard,
@@ -690,6 +690,36 @@ fn open_installer(path: &Path) -> Result<()> {
     bail!("当前平台暂不支持自动打开桌面端安装包");
 }
 
+#[cfg(any(target_os = "windows", test))]
+fn report_windows_install(
+    outcome: WindowsInstallOutcome,
+    tx: &Sender<InstallProgressEvent>,
+    detect: impl FnOnce() -> crate::types::InstallStatus,
+) -> Result<()> {
+    match outcome {
+        WindowsInstallOutcome::Completed => {
+            let _ = tx.send(InstallProgressEvent::Stage {
+                progress: 0.98,
+                message: "正在验证安装结果...".to_string(),
+            });
+            match detect() {
+                crate::types::InstallStatus::Installed { version, path } => {
+                    let _ = tx.send(InstallProgressEvent::Finished { version, path });
+                    Ok(())
+                }
+                _ => {
+                    bail!("安装包已执行完成，但暂未检测到应用，请点击「重新检测」");
+                }
+            }
+        }
+        WindowsInstallOutcome::LaunchedWizard => {
+            // The wizard runs independently and may still be waiting for consent.
+            let _ = tx.send(InstallProgressEvent::WizardOpened);
+            Ok(())
+        }
+    }
+}
+
 /// Download a desktop app installer with progress reporting and install it.
 pub(crate) fn install_desktop(
     id: HarnessId,
@@ -814,38 +844,8 @@ pub(crate) fn install_desktop(
             progress: 0.94,
             message: "下载完成，正在启动安装程序...".to_string(),
         });
-        match install_windows_package(id, &dest, tx)? {
-            WindowsInstallOutcome::Completed => {
-                let _ = tx.send(InstallProgressEvent::Stage {
-                    progress: 0.98,
-                    message: "正在验证安装结果...".to_string(),
-                });
-                match crate::harness::detect_harness(id) {
-                    crate::types::InstallStatus::Installed { version, path } => {
-                        let _ = tx.send(InstallProgressEvent::Finished { version, path });
-                        Ok(())
-                    }
-                    _ => {
-                        bail!("安装包已执行完成，但暂未检测到应用，请点击「重新检测」");
-                    }
-                }
-            }
-            WindowsInstallOutcome::LaunchedWizard => {
-                let _ = tx.send(InstallProgressEvent::Log(format!(
-                    "已启动安装程序，请按向导完成安装后点击「重新检测」: {}",
-                    dest.display()
-                )));
-                match crate::harness::detect_harness(id) {
-                    crate::types::InstallStatus::Installed { version, path } => {
-                        let _ = tx.send(InstallProgressEvent::Finished { version, path });
-                    }
-                    _ => {
-                        bail!("安装程序已打开，请在向导中完成安装后点击「重新检测」");
-                    }
-                }
-                Ok(())
-            }
-        }
+        let outcome = install_windows_package(id, &dest, tx)?;
+        report_windows_install(outcome, tx, || crate::harness::detect_harness(id))
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -866,6 +866,27 @@ pub(crate) fn download_destination(app_data_dir: &Path, url: &str, id: HarnessId
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launched_wizard_does_not_require_an_installed_app() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        report_windows_install(
+            WindowsInstallOutcome::LaunchedWizard,
+            &tx,
+            || panic!("must not check before the wizard completes"),
+        )
+        .unwrap();
+        assert!(matches!(rx.try_recv(), Ok(InstallProgressEvent::WizardOpened)));
+    }
+
+    #[test]
+    fn completed_package_still_requires_detection() {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let result = report_windows_install(WindowsInstallOutcome::Completed, &tx, || {
+            crate::types::InstallStatus::NotInstalled
+        });
+        assert!(result.is_err());
+    }
 
     #[test]
     fn file_name_extraction_handles_queries_and_unsafe_chars() {

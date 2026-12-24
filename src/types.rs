@@ -79,6 +79,7 @@ impl HarnessId {
 #[derive(Debug, Clone, PartialEq)]
 pub enum InstallStatus {
     Checking,
+    AwaitingWizard,
     NotInstalled,
     Installed {
         version: Option<String>,
@@ -334,6 +335,7 @@ pub struct LaunchRequest {
 pub enum InstallProgressEvent {
     Stage { progress: f32, message: String },
     Log(String),
+    WizardOpened,
     Finished { version: Option<String>, path: PathBuf },
     Failed(String),
 }

@@ -12,7 +12,7 @@ pub(crate) mod binary;
 mod npm;
 
 /// Install a harness. Progress and logs are streamed through `tx`, and the
-/// function always ends with either `Finished` or `Failed`.
+/// terminal event is `Finished`, `WizardOpened`, or `Failed` on supported platforms.
 pub fn install_harness(id: HarnessId, settings: &AppSettings, tx: Sender<InstallProgressEvent>) {
     match id.kind() {
         HarnessKind::Cli => {

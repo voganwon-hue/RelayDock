@@ -248,6 +248,15 @@ impl MainWindow {
                                 );
                                 keep = false;
                             }
+                            InstallProgressEvent::WizardOpened => {
+                                self.set_harness_status(id, InstallStatus::AwaitingWizard);
+                                self.push_log(id, "已打开系统安装向导".to_string());
+                                self.set_toast(
+                                    format!("{} 安装向导已打开，完成后请点击「重新检测」", id.display_name()),
+                                    false,
+                                );
+                                keep = false;
+                            }
                             InstallProgressEvent::Failed(err) => {
                                 self.set_harness_status(id, InstallStatus::Error(err.clone()));
                                 self.push_log(id, format!("安装失败：{err}"));

@@ -218,7 +218,7 @@ pub fn status_color(status: &InstallStatus) -> u32 {
         InstallStatus::Installed { .. } => GREEN,
         InstallStatus::NotInstalled => TEXT_MUTED,
         InstallStatus::Installing { .. } => ACCENT,
-        InstallStatus::Checking => AMBER,
+        InstallStatus::Checking | InstallStatus::AwaitingWizard => AMBER,
         InstallStatus::Error(_) => RED,
     }
 }
@@ -228,7 +228,7 @@ pub fn status_soft_bg(status: &InstallStatus) -> u32 {
         InstallStatus::Installed { .. } => GREEN_SOFT,
         InstallStatus::NotInstalled => BG_SUBTLE,
         InstallStatus::Installing { .. } => ACCENT_SOFT,
-        InstallStatus::Checking => AMBER_SOFT,
+        InstallStatus::Checking | InstallStatus::AwaitingWizard => AMBER_SOFT,
         InstallStatus::Error(_) => RED_SOFT,
     }
 }
@@ -238,7 +238,7 @@ pub fn status_border_color(status: &InstallStatus) -> u32 {
         InstallStatus::Installed { .. } => GREEN_BORDER,
         InstallStatus::NotInstalled => BORDER,
         InstallStatus::Installing { .. } => ACCENT_BORDER,
-        InstallStatus::Checking => AMBER_BORDER,
+        InstallStatus::Checking | InstallStatus::AwaitingWizard => AMBER_BORDER,
         InstallStatus::Error(_) => RED_BORDER,
     }
 }
