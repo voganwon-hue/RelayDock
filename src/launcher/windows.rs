@@ -129,8 +129,13 @@ function Find-DesktopProcesses {
 }
 $found = @(Find-DesktopProcesses)
 if ($found.Count -and $env:RELAYDOCK_REQUEST_QUIT -eq '1') {
-    foreach ($p in $found) {
-        try { [void]$p.CloseMainWindow() }
+    $original = $found
+    foreach ($p in $original) {
+        try {
+            # Hold the process handle so its PID cannot be reused during shutdown.
+            [void]$p.Handle
+            [void]$p.CloseMainWindow()
+        }
         catch { if (!$p.HasExited) { throw } }
     }
     # An app may minimize to the tray or wait for an unsaved-work prompt.
@@ -138,6 +143,17 @@ if ($found.Count -and $env:RELAYDOCK_REQUEST_QUIT -eq '1') {
     do {
         Start-Sleep -Milliseconds 250
         $found = @(Find-DesktopProcesses)
+        if (!$found.Count -or !$original.Count -or $timer.Elapsed.TotalSeconds -lt 5) { continue }
+        # Leave visible windows (including save prompts) and new instances alone.
+        if ($found | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero }) { continue }
+        foreach ($p in $original) {
+            try {
+                if (!$p.HasExited) { $p.Kill() }
+            } catch {
+                if (!$p.HasExited) { throw }
+            }
+        }
+        $original = @()
     } while ($found.Count -and $timer.Elapsed.TotalSeconds -lt 10)
 }
 if ($found.Count) { 'running' } else { 'stopped' }
@@ -186,6 +202,33 @@ mod tests {
             .join("other")
             .join(exe.file_name().unwrap());
         assert!(!desktop_running(&other, false).unwrap());
+    }
+
+    #[test]
+    fn confirmed_restart_stops_only_the_matching_background_app() {
+        use std::os::windows::process::CommandExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("background.exe");
+        let ping = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+            .join("System32")
+            .join("ping.exe");
+        std::fs::copy(ping, &exe).unwrap();
+        let mut child = Command::new(&exe)
+            .args(["-n", "60", "127.0.0.1"])
+            .creation_flags(0x0800_0000)
+            .spawn()
+            .unwrap();
+        let detected = desktop_running(&exe, false);
+        let other = desktop_running(&dir.path().join("other/background.exe"), true);
+        let survived = child.try_wait().unwrap().is_none();
+        let remaining = desktop_running(&exe, true);
+        let _ = child.kill();
+        child.wait().unwrap();
+        assert!(detected.unwrap());
+        assert!(!other.unwrap());
+        assert!(survived);
+        assert!(!remaining.unwrap());
     }
 
     #[test]

@@ -1294,7 +1294,11 @@ impl MainWindow {
                             window.prompt(
                                 gpui::PromptLevel::Warning,
                                 &format!("{name} 正在运行"),
-                                Some("需要退出当前应用并重新启动，才能应用本次启动设置。请先保存未完成的工作。"),
+                                Some(if cfg!(windows) {
+                                    "请先保存工作。关闭窗口后，如果应用仍在后台运行，启动器会强制结束其后台进程再重启，未保存的内容可能丢失。"
+                                } else {
+                                    "需要退出当前应用并重新启动，才能应用本次启动设置。请先保存未完成的工作。"
+                                }),
                                 &[
                                     gpui::PromptButton::cancel("取消"),
                                     gpui::PromptButton::new("关闭并重新启动"),
