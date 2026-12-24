@@ -199,6 +199,9 @@ mod tests {
         assert!(!dir.exists());
 
         let mut settings = AppSettings::default();
+        let legacy: AppSettings = serde_json::from_str("{}").unwrap();
+        assert!(!legacy.auto_update_check_disabled);
+        settings.auto_update_check_disabled = true;
         settings.npm_registry = "https://registry.example.com".into();
         settings.download_proxy = Some("http://127.0.0.1:7890".into());
         store.save_settings(&settings).unwrap();

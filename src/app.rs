@@ -1,5 +1,6 @@
 use gpui::{AppContext as _, Focusable as _};
 use relaydock::types::*;
+use relaydock::update::install::{self, PreparedUpdate};
 use relaydock::{
     config::{
         ConfigStore, apply_import_payload, ImportApplyResult, parse_import_input,
@@ -52,10 +53,19 @@ pub struct EditModalState {
     pub error: Option<String>,
 }
 
+pub enum UpdateDownload {
+    Idle,
+    Downloading(Receiver<anyhow::Result<PreparedUpdate>>),
+    Ready(PreparedUpdate),
+}
+
 pub struct MainWindow {
     pub(crate) config: ConfigStore,
     pub(crate) profiles: ProfilesStore,
     pub(crate) settings: AppSettings,
+    pub(crate) update_download: UpdateDownload,
+    pub(crate) updates: relaydock::update::UpdateCache,
+    pub(crate) update_rx: Option<Receiver<Option<String>>>,
     pub(crate) proxy_input: gpui::Entity<crate::ui::text_input::TextInput>,
     pub(crate) harnesses: Vec<HarnessInfo>,
     pub(crate) available_terminals: Vec<TerminalApp>,
@@ -107,6 +117,9 @@ impl MainWindow {
             .or_else(|| profiles.profiles.first().map(|p| p.id.clone()));
 
         let mut this = Self {
+            updates: relaydock::update::UpdateCache::load(&config),
+            update_rx: None,
+            update_download: UpdateDownload::Idle,
             config,
             profiles,
             proxy_input: cx.new(|cx| {
@@ -195,8 +208,96 @@ impl MainWindow {
         self.harness_mut(id).status = status;
     }
 
+    pub fn set_auto_update_check(&mut self, enabled: bool) {
+        let previous = std::mem::replace(&mut self.settings.auto_update_check_disabled, !enabled);
+        if let Err(err) = self.config.save_settings(&self.settings) {
+            self.settings.auto_update_check_disabled = previous;
+            self.set_toast(format!("保存设置失败：{err}"), true);
+        }
+    }
+
+    pub fn download_update(&mut self) {
+        let Some(version) = self.updates.available().map(String::from) else {
+            return;
+        };
+        if self.update_rx.is_some() || !matches!(self.update_download, UpdateDownload::Idle) {
+            return;
+        }
+        let proxy = self.settings.download_proxy.clone();
+        let (tx, rx) = mpsc::channel();
+        self.update_download = UpdateDownload::Downloading(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(install::prepare(&version, proxy.as_deref()));
+        });
+    }
+
+    pub fn install_update(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.install_rx.is_some() || self.launching_desktop.is_some() {
+            return self.set_toast("请等待当前安装或启动任务完成", true);
+        }
+        match std::mem::replace(&mut self.update_download, UpdateDownload::Idle) {
+            UpdateDownload::Ready(update) => match update.install() {
+                Ok(()) => cx.quit(),
+                Err(err) => self.set_toast(format!("更新失败：{err}"), true),
+            },
+            other => self.update_download = other,
+        }
+    }
+
+    pub fn check_updates(&mut self) {
+        if self.update_rx.is_some() || !matches!(self.update_download, UpdateDownload::Idle) {
+            return;
+        }
+        let proxy = self.settings.download_proxy.clone();
+        let (tx, rx) = mpsc::channel();
+        self.update_rx = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(relaydock::update::check(proxy.as_deref()).ok());
+        });
+    }
+
+    fn poll_updates(&mut self) -> bool {
+        match &self.update_download {
+            UpdateDownload::Ready(_) => return false,
+            UpdateDownload::Downloading(rx) => {
+                let result = match rx.try_recv() {
+                    Ok(result) => result,
+                    Err(mpsc::TryRecvError::Empty) => return false,
+                    Err(mpsc::TryRecvError::Disconnected) => Err(anyhow::anyhow!("下载中断")),
+                };
+                self.update_download = match result {
+                    Ok(update) => UpdateDownload::Ready(update),
+                    Err(err) => {
+                        self.set_toast(format!("更新失败：{err}"), true);
+                        UpdateDownload::Idle
+                    }
+                };
+                return true;
+            }
+            UpdateDownload::Idle => {}
+        }
+        let now = chrono::Utc::now().timestamp();
+        if let Some(rx) = &self.update_rx {
+            let result = match rx.try_recv() {
+                Ok(result) => result,
+                Err(mpsc::TryRecvError::Empty) => return false,
+                Err(mpsc::TryRecvError::Disconnected) => None,
+            };
+            self.update_rx = None;
+            if let Err(err) = self.updates.record(&self.config, now, result) {
+                eprintln!("[RelayDock] 保存更新检查结果失败：{err}");
+            }
+            return true;
+        }
+        if !self.settings.auto_update_check_disabled && self.updates.due(now) {
+            self.check_updates();
+            return true;
+        }
+        false
+    }
+
     pub fn poll_background(&mut self) -> bool {
-        let mut changed = false;
+        let mut changed = self.poll_updates();
         if self.toast.as_ref().is_some_and(|toast| toast.expired(Instant::now())) {
             self.toast = None;
             changed = true;

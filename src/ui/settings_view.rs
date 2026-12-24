@@ -5,6 +5,120 @@ use gpui::*;
 use relaydock::types::{TerminalApp, DEFAULT_NODE_MIRROR};
 
 impl MainWindow {
+    fn update_card(&self, cx: &mut Context<Self>) -> Div {
+        use crate::app::UpdateDownload;
+        use relaydock::update::CURRENT;
+
+        let checking = self.update_rx.is_some();
+        let latest = self.updates.available();
+        let downloading = matches!(self.update_download, UpdateDownload::Downloading(_));
+        let ready = matches!(self.update_download, UpdateDownload::Ready(_));
+        let status = if downloading {
+            "正在下载并校验更新包…".to_string()
+        } else if ready {
+            format!("v{} 已就绪，安装后将重启应用", latest.unwrap_or_default())
+        } else if checking {
+            "正在检查更新…".to_string()
+        } else if self.updates.failed {
+            "检查失败，请检查网络或代理后重试".to_string()
+        } else if let Some(version) = latest {
+            format!("发现新版本 v{version}")
+        } else if self.updates.checked() {
+            "已是最新版本".to_string()
+        } else {
+            "尚未检查".to_string()
+        };
+        let automatic = !self.settings.auto_update_check_disabled;
+        let mut options = div()
+            .flex()
+            .items_center()
+            .p_1()
+            .rounded_full()
+            .bg(c(BG_SHELL))
+            .border_1()
+            .border_color(c(BORDER));
+        for (id, label, enabled) in [
+            ("update-daily", "每天一次", true),
+            ("update-off", "关闭", false),
+        ] {
+            options = options.child(segmented_item(id, label, automatic == enabled).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.set_auto_update_check(enabled);
+                    cx.notify();
+                }),
+            ));
+        }
+        card()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(c(TEXT_PRIMARY))
+                                    .child(format!("RelayDock v{CURRENT}")),
+                            )
+                            .child(div().text_xs().text_color(c(TEXT_SECONDARY)).child(status)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .when(ready, |row| {
+                                row.child(primary_button("update-install", "安装并重启").on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.install_update(cx);
+                                        cx.notify();
+                                    }),
+                                ))
+                            })
+                            .when(
+                                !ready && !downloading && !checking && latest.is_some(),
+                                |row| {
+                                    row.child(
+                                        primary_button("update-download", "下载更新").on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.download_update();
+                                                cx.notify();
+                                            }),
+                                        ),
+                                    )
+                                },
+                            )
+                            .when(!ready && !downloading && !checking, |row| {
+                                row.child(secondary_button("update-check", "检查更新").on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.check_updates();
+                                        cx.notify();
+                                    }),
+                                ))
+                            }),
+                    ),
+            )
+            .child(
+                inset_box()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(c(TEXT_PRIMARY))
+                            .child("自动检查更新"),
+                    )
+                    .child(options),
+            )
+    }
+
     pub fn render_settings_view(&self, cx: &mut Context<Self>) -> Div {
         let mut root = div()
             .flex()
@@ -32,9 +146,11 @@ impl MainWindow {
                         div()
                             .text_xs()
                             .text_color(c(TEXT_SECONDARY))
-                            .child("配置 CLI 首选终端、中国大陆镜像源与本地下载代理。"),
+                            .child("管理应用更新、首选终端、镜像源与下载代理。"),
                     ),
             );
+
+        root = root.child(self.update_card(cx));
 
         // ---------------- Terminal selection ----------------
         let mut terminal_card = card().child(

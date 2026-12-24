@@ -271,6 +271,8 @@ pub struct AppSettings {
     #[serde(default)]
     pub download_proxy: Option<String>,
     #[serde(default)]
+    pub auto_update_check_disabled: bool,
+    #[serde(default)]
     pub recent_dirs: Vec<PathBuf>,
     #[serde(default)]
     pub bindings: HashMap<HarnessId, HarnessBinding>,
@@ -284,6 +286,7 @@ impl Default for AppSettings {
             npm_registry: default_npm_registry(),
             node_mirror: default_node_mirror(),
             download_proxy: None,
+            auto_update_check_disabled: false,
             recent_dirs: Vec::new(),
             bindings: HashMap::new(),
         }

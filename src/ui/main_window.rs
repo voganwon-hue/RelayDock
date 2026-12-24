@@ -222,6 +222,9 @@ impl MainWindow {
                             })
                             .child(label),
                     )
+                    .when(page == Page::Settings && self.updates.available().is_some(), |row| {
+                        row.child(div().text_xs().text_color(c(ACCENT)).child("有新版"))
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.page = page;
                         cx.notify();
